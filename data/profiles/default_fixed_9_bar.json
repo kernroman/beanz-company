@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "profile_id": "default_fixed_9_bar",
+  "version": 1,
+  "name": "Fixed 9 Bar",
+  "description": "Starter fixed-pressure extraction for the Beans Model T",
+  "origin": "starter",
+  "derived_from": null,
+  "created_at_utc": "2026-01-01T00:00:00Z",
+  "updated_at_utc": "2026-01-01T00:00:00Z",
+  "machine_model_id": "beans_model_t",
+  "phases": [
+    {
+      "phase_id": "extraction",
+      "sequence": 1,
+      "control_mode": "pressure",
+      "temperature_c": 92.0,
+      "pressure_start_bar": 9.0,
+      "pressure_end_bar": 9.0,
+      "end_conditions": [
+        {"type": "elapsed_time", "operator": ">=", "value": 28.0}
+      ]
+    }
+  ],
+  "shot_end_conditions": [
+    {"type": "beverage_weight", "operator": ">=", "value": 36.0},
+    {"type": "elapsed_time", "operator": ">=", "value": 40.0}
+  ]
+}

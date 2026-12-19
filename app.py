@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import streamlit as st
+
+from beanz.config import PROJECT_ROOT, load_config
+from beanz.ui.analysis import render_analysis
+from beanz.ui.database import render_database
+from beanz.ui.generator import render_generator
+
+VIEWS = ["Coffee & Profile Database", "Data Generator", "Analysis"]
+
+st.set_page_config(page_title="Beanz Espresso Analytics", page_icon="☕", layout="wide")
+data_root = os.environ.get("BEANZ_DATA_ROOT", str(PROJECT_ROOT / "data"))
+config_path = os.environ.get("BEANZ_CONFIG")
+config = load_config(config_path)
+st.sidebar.title("Beanz")
+st.sidebar.caption("Synthetic Beans Model T data · local and offline")
+view = st.sidebar.radio("Top-level view", VIEWS, key="top_level_view")
+st.sidebar.divider()
+st.sidebar.caption("Physics demonstration only — not for real equipment control")
+try:
+    if view == "Coffee & Profile Database":
+        render_database(Path(data_root), config)
+    elif view == "Data Generator":
+        render_generator(Path(data_root), config)
+    else:
+        render_analysis(Path(data_root), config)
+except Exception as exc:
+    st.error(f"The current action could not be completed: {exc}")
+    st.info("Check the field values and catalog/run status, then try again. No source-code changes are required.")
