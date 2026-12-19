@@ -22,6 +22,12 @@ from beanz.rules import RuleStore, enabled_rule
 from beanz.storage import RunStorage
 from beanz.util import deterministic_id, new_id, parse_utc, stable_seed, utc_now
 
+FAULT_MODE_CONFIGURED = "configured"
+FAULT_MODE_NONE = "none"
+FAULT_MODE_SELECTED = "selected"
+LAB_FAULT_MODES = (FAULT_MODE_CONFIGURED, FAULT_MODE_NONE, FAULT_MODE_SELECTED)
+TRANSMISSION_FAILURE_FAULT = "transmission_failure"
+
 LAB_TIME_SERIES_COLUMNS = TIME_SERIES_COLUMNS + [
     "silver_rule_set_id",
     "silver_rule_set_version",
@@ -31,6 +37,8 @@ LAB_TIME_SERIES_COLUMNS = TIME_SERIES_COLUMNS + [
     "gold_configuration_version",
     "gold_scalar_outputs_json",
     "gold_unavailable_outputs_json",
+    "fault_mode",
+    "selected_faults_json",
 ]
 LAB_AGGREGATE_COLUMNS = [
     "layer",
@@ -43,6 +51,8 @@ LAB_AGGREGATE_COLUMNS = [
     "user_id",
     "household_id",
     "effective_seed",
+    "fault_mode",
+    "selected_faults_json",
     "mean_pressure_bar",
     "min_pressure_bar",
     "max_pressure_bar",
@@ -82,6 +92,59 @@ DIMENSION_FIELDS = {
 
 class LabError(ValueError):
     pass
+
+
+def lab_fault_options(config: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(fault for fault in config["simulation"]["fault_probabilities"] if fault != TRANSMISSION_FAILURE_FAULT)
+
+
+def _validate_fault_control(config: dict[str, Any], fault_mode: str, selected_faults: Iterable[str] | None) -> dict[str, Any]:
+    if fault_mode not in LAB_FAULT_MODES:
+        raise LabError(f"fault_mode: choose from {', '.join(LAB_FAULT_MODES)}")
+    if isinstance(selected_faults, str):
+        raise LabError("selected_faults: provide an array of fault identifiers")
+    raw_selected = tuple(selected_faults or ())
+    if any(not isinstance(fault, str) or not fault for fault in raw_selected):
+        raise LabError("selected_faults: every fault identifier must be a nonempty string")
+    selected = tuple(sorted(set(raw_selected)))
+    available = lab_fault_options(config)
+    if fault_mode == FAULT_MODE_SELECTED and not selected:
+        raise LabError("selected_faults: select at least one potential error or choose another fault mode")
+    if fault_mode != FAULT_MODE_SELECTED and selected:
+        raise LabError("selected_faults: selections are used only in selected fault mode")
+    if TRANSMISSION_FAILURE_FAULT in selected:
+        raise LabError("transmission_failure: this error is controlled in Data Generator because Lab has no transmission step")
+    unknown = set(selected) - set(available)
+    if unknown:
+        raise LabError(f"selected_faults: unsupported potential errors: {', '.join(sorted(unknown))}")
+    probabilities = config["simulation"]["fault_probabilities"]
+    return {
+        "mode": fault_mode,
+        "selected_faults": list(selected),
+        "available_faults": list(available),
+        "configured_probabilities": {fault: probabilities[fault] for fault in available},
+        "transmission_failure_scope": "data_generator_only",
+    }
+
+
+def _applied_faults(config: dict[str, Any], control: dict[str, Any], shot_id: str) -> set[str]:
+    mode = control["mode"]
+    if mode == FAULT_MODE_NONE:
+        return set()
+    if mode == FAULT_MODE_SELECTED:
+        return set(control["selected_faults"])
+    fault_rng = random.Random(stable_seed(config["simulation"]["seed"], "faults-v1", shot_id))
+    probabilities = config["simulation"]["fault_probabilities"]
+    faults = {fault for fault in control["available_faults"] if fault_rng.random() < probabilities[fault]}
+    if config["simulation"].get("forced_fault_shot_index", -1) == 0:
+        forced = config["simulation"]["forced_fault"]
+        if forced in control["available_faults"]:
+            faults.add(forced)
+    return faults
+
+
+def _result_fault_control(result: dict[str, Any]) -> dict[str, Any]:
+    return result.get("fault_control") or {"mode": FAULT_MODE_CONFIGURED, "selected_faults": []}
 
 
 def _iso(value: datetime) -> str:
@@ -361,11 +424,19 @@ class LabService:
         self.data_root = Path(data_root)
         self.config = copy.deepcopy(config)
 
-    def simulate(self, coffee_id: str, profile_id: str, seed: int) -> dict[str, Any]:
+    def simulate(
+        self,
+        coffee_id: str,
+        profile_id: str,
+        seed: int,
+        fault_mode: str = FAULT_MODE_CONFIGURED,
+        selected_faults: Iterable[str] | None = None,
+    ) -> dict[str, Any]:
         if not coffee_id or not profile_id:
             raise LabError("Select exactly one valid coffee and one valid profile before simulation")
         config = copy.deepcopy(self.config)
         config["simulation"]["seed"] = int(seed)
+        fault_control = _validate_fault_control(config, fault_mode, selected_faults)
         catalog = Catalog(self.data_root, config)
         coffees = catalog.list_coffees()
         profiles = catalog.list_profiles()
@@ -394,14 +465,7 @@ class LabService:
         inputs = build_shot_inputs(rng, config, coffee, profile)
         start = date_from_config(config)
         timestamp = datetime.combine(start, time(hour=12), tzinfo=timezone.utc) + timedelta(minutes=rng.randint(0, 59), seconds=rng.randint(0, 59))
-        fault_rng = random.Random(stable_seed(config["simulation"]["seed"], "faults-v1", shot_id))
-        faults = {
-            fault
-            for fault, probability in config["simulation"]["fault_probabilities"].items()
-            if fault_rng.random() < probability
-        }
-        if config["simulation"].get("forced_fault_shot_index", -1) == 0:
-            faults.add(config["simulation"]["forced_fault"])
+        faults = _applied_faults(config, fault_control, shot_id)
         simulated = simulate_shot(
             profile,
             inputs,
@@ -455,6 +519,7 @@ class LabService:
             "effective_seed": config["simulation"]["seed"],
             "input_seed": input_seed,
             "noise_seed": stable_seed(config["simulation"]["seed"], "sensor-v1", shot_id),
+            "fault_control": fault_control,
             "configuration": config,
             "effective_physics": effective_physics(config),
             "coffee": coffee,
@@ -522,6 +587,7 @@ class LabService:
                 "effective_seed": result["effective_seed"],
                 "input_seed": result["input_seed"],
                 "noise_seed": result["noise_seed"],
+                "fault_control": copy.deepcopy(_result_fault_control(result)),
                 "save_mode": "explicit_direct_one-shot_bronze_receipt",
             },
         }
@@ -576,6 +642,7 @@ def lab_aggregate_csv(result: dict[str, Any]) -> str:
         for name in accumulators:
             accumulators[name].add(row.get(name))
     findings = silver["findings"]
+    fault_control = _result_fault_control(result)
     row = {
         "layer": "lab",
         "run_id": result["lab_run_id"],
@@ -587,6 +654,8 @@ def lab_aggregate_csv(result: dict[str, Any]) -> str:
         "user_id": shot["user_id"],
         "household_id": shot["household_id"],
         "effective_seed": result["effective_seed"],
+        "fault_mode": fault_control["mode"],
+        "selected_faults_json": json.dumps(fault_control["selected_faults"]),
         "mean_pressure_bar": _number(accumulators["pressure_bar"].get("mean")),
         "min_pressure_bar": _number(accumulators["pressure_bar"].get("min")),
         "max_pressure_bar": _number(accumulators["pressure_bar"].get("max")),
@@ -620,6 +689,7 @@ def lab_time_series_csv(result: dict[str, Any]) -> str:
     telemetry = silver["telemetry"] or result["payload"]["telemetry"]
     shot = silver["shot"] or result["payload"]["shot"]
     finding_types = json.dumps([finding["issue_type"] for finding in silver["findings"]])
+    fault_control = _result_fault_control(result)
     rows: list[dict[str, Any]] = []
     for sample in telemetry:
         rows.append({
@@ -646,5 +716,7 @@ def lab_time_series_csv(result: dict[str, Any]) -> str:
             "gold_configuration_version": gold["configuration_version"],
             "gold_scalar_outputs_json": json.dumps(gold["rows"], sort_keys=True),
             "gold_unavailable_outputs_json": json.dumps(gold["unavailable_outputs"], sort_keys=True),
+            "fault_mode": fault_control["mode"],
+            "selected_faults_json": json.dumps(fault_control["selected_faults"]),
         })
     return _csv(LAB_TIME_SERIES_COLUMNS, rows)

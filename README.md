@@ -4,7 +4,7 @@ Beanz is a local, offline Streamlit application that simulates synthetic Austria
 
 All people, locations, machines, shots, and findings are synthetic. The physics and diagnostics are for software demonstration only and must not be used to control real equipment. The pump's hard physical maximum is **10 bar**, including controller commands, faults, ripple, and pressure-sensor observations.
 
-The authoritative requirements are in [the attached version 8 specification](docs/beanz-specification_v8.md).
+The authoritative requirements are in [the version 9 specification](docs/beanz-specification_v9.md).
 
 ## Quick start
 
@@ -25,7 +25,7 @@ The single navigation control exposes exactly seven top-level views, in this ord
 2. **Data Generator** — validate, execute, monitor, inspect, and permanently delete Bronze generation runs.
 3. **Silver** — inspect Bronze receipts and generated-shot transmission states, edit/preview versioned rules, and explicitly activate **Process Bronze → Silver** with an optional attempt comment.
 4. **Gold** — edit/version aggregation configuration and explicitly activate **Process Silver → Gold** with an optional attempt comment; explore current successful KPIs, maps, findings, shots, dial-in censoring, manifests, and HTML reports.
-5. **Lab** — select exactly one database coffee and profile, explicitly simulate one ephemeral shot, evaluate active Silver then Gold rules only in memory, inspect all telemetry/results, and download Lab CSVs. A separate **Save to Bronze as one-shot run** action is optional.
+5. **Lab** — select exactly one database coffee and profile, control potential shot/measurement errors, explicitly simulate one ephemeral shot, evaluate active Silver then Gold rules only in memory, inspect all telemetry/results, and download Lab CSVs. A separate **Save to Bronze as one-shot run** action is optional.
 6. **Export** — preview and download selected persisted runs, shots, receipts, layers, and dataset tables as aggregate-statistic, sensor-measurement, or layer-table CSV. Unbuilt layers are reported as unavailable/unbuilt.
 7. **Data Flow** — inspect read-only machine/shot/receipt/Bronze/Silver/Gold nodes and edges, including generation run IDs, processing-run IDs, comments, timestamps, and explicit missing/unbuilt/failed states.
 
@@ -90,7 +90,9 @@ Generation is blocked until configuration and every selected catalog record pass
 
 ## Lab and Data Flow
 
-Lab uses the same shot-input construction, physical engine, fault probabilities, sensor configuration, seeded AR(1) noise, and 10-bar invariants as Data Generator. Its default simulation and both CSV modes create no run or layer records. CSV rows use `layer=lab` with Lab run/shot IDs. Multi-shot and group-context outputs are marked unavailable rather than zero. Ground truth appears only in the explicit diagnostics expander.
+Lab uses the same shot-input construction, physical engine, sensor configuration, seeded AR(1) noise, and 10-bar invariants as Data Generator. **Potential error controls** offer configured probabilities, no errors, or exactly selected errors. The latter two modes override configured probabilities and forced-fault settings; changing a control does not simulate until **Simulate Shot** is activated. Transmission failure remains a Data Generator control because Lab has no transmission step.
+
+Lab simulation and both CSV modes create no run or layer records by default. CSV rows use `layer=lab` with Lab run/shot IDs plus `fault_mode` and `selected_faults_json`; optional Bronze-save metadata retains the same control. Multi-shot and group-context outputs are marked unavailable rather than zero. Random fault outcomes and other ground truth appear only in the explicit diagnostics expander.
 
 Data Flow reads persisted generated-shot registry rows, receipts, current curated source-receipt links, deterministic builds, and immutable attempt manifests. It creates no placeholder receipts, missing-shot curation, processing links, or layer outputs. Filters and refreshes are read-only.
 
@@ -102,11 +104,12 @@ python -m compileall -q beanz app.py
 pip check
 ```
 
-The suite covers shared catalogs, profile/rule version history, the 10-bar cap, coupled physics, faults, AR(1) noise, reproducibility, Bronze-only generation, missing-shot registry facts, explicit/idempotent processing, immutable failed/aborted attempts and rollback, unbuilt exports, optional-Bronze Gold builds, ephemeral Lab simulation/CSVs/save behavior, read-only Data Flow lineage, layer-aware exports, and seven-view Streamlit smoke tests.
+The suite covers shared catalogs, profile/rule version history, the 10-bar cap, coupled physics, faults, AR(1) noise, reproducibility, Bronze-only generation, missing-shot registry facts, explicit/idempotent processing, immutable failed/aborted attempts and rollback, unbuilt exports, optional-Bronze Gold builds, ephemeral Lab simulation/CSVs/save behavior, all Lab potential-error modes and their provenance, read-only Data Flow lineage, layer-aware exports, and seven-view Streamlit smoke tests.
 
 ## Documentation
 
-- [Version 8 specification](docs/beanz-specification_v8.md)
+- [Version 9 specification](docs/beanz-specification_v9.md)
+- [Version 8 specification (previous)](docs/beanz-specification_v8.md)
 - [Architecture and extension points](docs/architecture.md)
 - [Physics and fault semantics](docs/physics.md)
 - [Shared catalog and profile contracts](docs/catalogs.md)

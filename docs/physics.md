@@ -74,6 +74,8 @@ Outcomes are deterministic:
 
 Probabilities are independent and scoped by run seed and shot ID. A deterministic global shot index can force one fault without rescoping unrelated random streams.
 
+Lab exposes the applicable shot/measurement faults through **Configured probabilities**, **No potential errors**, and **Selected potential errors** modes. No-error and selected modes override configured probabilities and forced-fault settings for that Lab shot. The selected mode and fault IDs are retained as provenance; actual random outcomes remain diagnostic ground truth. `transmission_failure` is exclusive to Data Generator because Lab has no transmission step.
+
 | Fault | Mechanism |
 |---|---|
 | Empty tank | Zero available water; immediate failed shot |

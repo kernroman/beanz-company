@@ -11,7 +11,7 @@
 7. `beanz.curation` and `beanz.silver` stream received Bronze receipts through the active Silver rules during **Process Bronze → Silver**. They validate, normalize, resolve entities only from received evidence, deduplicate canonical shots, order telemetry, apply quality flags, quarantine invalid records, and build Silver findings and dial-in sequences. The generated-shot registry is never used to recreate missing transmissions.
 8. `beanz.gold` builds configurable Parquet aggregates during **Process Silver → Gold**, using the current successful Silver build and, only when explicitly selected, Bronze receipt metrics. Silver processing does not automatically trigger Gold.
 9. `beanz.manifests` hashes exact rule content and input files, assigns deterministic output build IDs, and retains input/output lineage, schema versions, counts, and status. Attempt manifests under `silver_builds/` and `gold_builds/` are separate from these deterministic output manifests.
-10. `beanz.lab` simulates exactly one shot on explicit activation and evaluates active Silver then Gold rules against only that in-memory result. It does not instantiate run storage unless the separate Bronze save action is activated. Multi-shot/group-context outputs are explicitly unavailable.
+10. `beanz.lab` simulates exactly one shot on explicit activation and evaluates active Silver then Gold rules against only that in-memory result. Its potential-error controls support configured probabilities, no faults, or exactly selected faults, with the control retained in result/CSV/Bronze-save provenance. It does not instantiate run storage unless the separate Bronze save action is activated. Multi-shot/group-context outputs are explicitly unavailable.
 11. `beanz.dataflow` reads persisted registry, receipt, curated-lineage, build, and attempt records to produce nodes and edges. It has no processing path and creates no inferred links.
 12. `beanz.exports`, `beanz.reports`, and `beanz.visualization` read persisted layers without mutating them. Export retains layer/run/shot/receipt/aggregate-grain provenance and rejects unavailable/unbuilt layers explicitly.
 
@@ -33,7 +33,7 @@
 | `silver.py` | Silver findings, sequence identification, deterministic manifests, and bounded read-only previews |
 | `gold.py` | Configurable aggregates, optional Bronze metrics, sweet-spot summaries, and deterministic manifests |
 | `manifests.py` | Configuration/source hashes, deterministic build IDs, and immutable output lineage |
-| `lab.py` | Ephemeral one-shot simulation, in-memory Silver/Gold evaluation, Lab CSVs, optional explicit Bronze save |
+| `lab.py` | Ephemeral one-shot simulation, configurable potential-error injection and provenance, in-memory Silver/Gold evaluation, Lab CSVs, optional explicit Bronze save |
 | `dataflow.py` | Read-only persisted lineage nodes, edges, and attempt provenance |
 | `detectors.py` | Versioned detector interface and standardized findings |
 | `analytics.py` | Composed shot filters, KPIs, maps, and drill-down queries |

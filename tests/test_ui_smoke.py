@@ -24,16 +24,15 @@ def test_exact_seven_top_level_views(catalog_root: Path, monkeypatch) -> None:
     assert not app.exception
     assert not app.error
     assert app.title[0].value == "Coffee & Profile Database"
-    navigation = app.radio[0]
-    assert navigation.label == "Top-level view"
+    navigation = next(radio for radio in app.radio if radio.label == "Top-level view")
     assert navigation.options == VIEWS
     for view in VIEWS[1:]:
-        app.radio[0].set_value(view)
+        next(radio for radio in app.radio if radio.label == "Top-level view").set_value(view)
         app.run()
         assert not app.exception
         assert not app.error
         assert app.title[0].value == view
-        assert app.radio[0].options == VIEWS
+        assert next(radio for radio in app.radio if radio.label == "Top-level view").options == VIEWS
 
 
 @pytest.fixture(scope="module")
@@ -122,3 +121,46 @@ def test_lab_ui_simulation_is_ephemeral_until_explicit_save(catalog_root: Path, 
     assert len(runs) == 1
     assert runs[0]["status"] == "completed"
     assert runs[0]["counts"]["curated_shots"] is None
+
+
+def test_lab_ui_potential_error_controls(catalog_root: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BEANZ_DATA_ROOT", str(catalog_root))
+    monkeypatch.delenv("BEANZ_CONFIG", raising=False)
+    config = load_config()
+    catalog = Catalog(catalog_root, config)
+    coffee_id = catalog.list_coffees().records[0]["coffee_id"]
+    profile_id = catalog.list_profiles().records[0]["profile_id"]
+    app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
+    app.run()
+    app.radio[0].set_value("Lab")
+    app.run()
+    next(select for select in app.selectbox if select.label == "Database coffee (exactly one)").set_value(coffee_id)
+    next(select for select in app.selectbox if select.label == "Database profile (exactly one)").set_value(profile_id)
+    next(radio for radio in app.radio if radio.label == "Potential error mode").set_value("none")
+    app.run()
+    next(button for button in app.button if button.label == "Simulate Shot").click()
+    app.run()
+    assert not app.exception
+    assert not app.error
+    first_result = app.session_state["lab_result"]
+    assert first_result["fault_control"]["mode"] == "none"
+    assert first_result["ground_truth"]["faults"] == []
+
+    next(radio for radio in app.radio if radio.label == "Potential error mode").set_value("selected")
+    app.run()
+    assert app.session_state["lab_result"]["shot_id"] == first_result["shot_id"]
+    fault_select = next(select for select in app.multiselect if select.label == "Selected potential errors")
+    assert "Channelling" in fault_select.options
+    assert "Transmission failure" not in fault_select.options
+    fault_select.set_value(["channelling", "poor_tamping"])
+    app.run()
+    next(button for button in app.button if button.label == "Simulate Shot").click()
+    app.run()
+    assert not app.exception
+    assert not app.error
+    selected_result = app.session_state["lab_result"]
+    assert selected_result["shot_id"] != first_result["shot_id"]
+    assert selected_result["fault_control"]["mode"] == "selected"
+    assert selected_result["fault_control"]["selected_faults"] == ["channelling", "poor_tamping"]
+    assert set(selected_result["ground_truth"]["faults"]) == {"channelling", "poor_tamping"}
+    assert not (catalog_root / "runs").exists()

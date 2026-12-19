@@ -6,8 +6,28 @@ from typing import Any
 import streamlit as st
 
 from beanz.catalog import Catalog
-from beanz.lab import LabError, LabService, lab_aggregate_csv, lab_time_series_csv
+from beanz.lab import (
+    FAULT_MODE_CONFIGURED,
+    FAULT_MODE_NONE,
+    FAULT_MODE_SELECTED,
+    LAB_FAULT_MODES,
+    LabError,
+    LabService,
+    lab_aggregate_csv,
+    lab_fault_options,
+    lab_time_series_csv,
+)
 from beanz.visualization import shot_figure
+
+FAULT_MODE_LABELS = {
+    FAULT_MODE_CONFIGURED: "Configured probabilities",
+    FAULT_MODE_NONE: "No potential errors",
+    FAULT_MODE_SELECTED: "Selected potential errors",
+}
+
+
+def _fault_label(fault: str) -> str:
+    return fault.replace("_", " ").capitalize()
 
 
 def render_lab(data_root: Path, config: dict[str, Any]) -> None:
@@ -36,9 +56,41 @@ def render_lab(data_root: Path, config: dict[str, Any]) -> None:
         )
     with col3:
         seed = st.number_input("Effective random seed", min_value=0, value=config["simulation"]["seed"], step=1)
-    if st.button("Simulate Shot", type="primary", disabled=coffee_id is None or profile_id is None or bool(coffees.errors or profiles.errors)):
+    with st.expander("Potential error controls", expanded=True):
+        fault_mode = st.radio(
+            "Potential error mode",
+            LAB_FAULT_MODES,
+            format_func=lambda value: FAULT_MODE_LABELS[value],
+            horizontal=True,
+            key="lab_fault_mode",
+        )
+        selected_faults = st.multiselect(
+            "Selected potential errors",
+            lab_fault_options(config),
+            default=[],
+            format_func=_fault_label,
+            disabled=fault_mode != FAULT_MODE_SELECTED,
+            key="lab_selected_faults",
+        )
+        if fault_mode == FAULT_MODE_CONFIGURED:
+            st.caption("Uses the editable configured probability for each shot/measurement error and any configured forced fault. Random outcomes remain diagnostic ground truth.")
+        elif fault_mode == FAULT_MODE_NONE:
+            st.caption("Injects no potential errors, overriding configured probabilities and forced-fault settings for this Lab shot.")
+        else:
+            st.caption("Injects exactly the selected errors, overriding configured probabilities and forced-fault settings for this Lab shot.")
+        if fault_mode == FAULT_MODE_SELECTED and not selected_faults:
+            st.warning("Select at least one potential error, or choose another mode")
+        st.caption("Transmission failure remains a Data Generator control because Lab has no transmission step. Control changes apply only when Simulate Shot is activated.")
+    simulate_disabled = coffee_id is None or profile_id is None or bool(coffees.errors or profiles.errors) or (fault_mode == FAULT_MODE_SELECTED and not selected_faults)
+    if st.button("Simulate Shot", type="primary", disabled=simulate_disabled):
         try:
-            result = LabService(data_root, config).simulate(coffee_id, profile_id, int(seed))
+            result = LabService(data_root, config).simulate(
+                coffee_id,
+                profile_id,
+                int(seed),
+                fault_mode=fault_mode,
+                selected_faults=selected_faults,
+            )
             st.session_state["lab_result"] = result
             st.session_state.pop("lab_saved_run_id", None)
         except (LabError, ValueError) as exc:
@@ -70,6 +122,7 @@ def _render_result(data_root: Path, result: dict[str, Any]) -> None:
         "effective_seed": result["effective_seed"],
         "input_seed": result["input_seed"],
         "noise_seed": result["noise_seed"],
+        "potential_error_control": result.get("fault_control") or {"mode": FAULT_MODE_CONFIGURED, "selected_faults": []},
         "household_id": shot["household_id"],
         "user_id": shot["user_id"],
         "machine_id": shot["machine_id"],
