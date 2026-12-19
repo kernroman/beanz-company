@@ -11,6 +11,7 @@ from beanz.catalog import Catalog
 from beanz.config import PROJECT_ROOT, ConfigError, load_config, validate_simulation
 from beanz.generation import GenerationService
 from beanz.reports import generate_html_report
+from beanz.rules import RuleError, RuleStore
 from beanz.storage import RunStorage
 
 
@@ -19,7 +20,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--data-root", default=str(PROJECT_ROOT / "data"), help="Catalog and run storage directory")
     parser.add_argument("--config", help="Optional JSON configuration override")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    validate = subparsers.add_parser("validate", help="Validate configuration and filesystem catalogs")
+    validate = subparsers.add_parser("validate", help="Validate configuration, shared catalogs, and versioned rules")
     validate.set_defaults(handler=_validate)
     demo = subparsers.add_parser("demo", help="Generate the 100-machine, 30-day demo run")
     demo.add_argument("--name", default="Beanz 100-machine demo")
@@ -51,11 +52,18 @@ def _validate(args: argparse.Namespace, config: dict[str, Any]) -> int:
     errors = validate_simulation(config, [row["coffee_id"] for row in coffees.records], [row["profile_id"] for row in profiles.records])
     errors.extend(coffees.errors)
     errors.extend(profiles.errors)
+    store = RuleStore(args.data_root)
+    store.ensure_defaults()
+    for layer in ("silver", "gold"):
+        try:
+            store.load(layer)
+        except (RuleError, ValueError) as exc:
+            errors.append(f"{layer} rules: {exc}")
     if errors:
         for error in errors:
             print(f"ERROR: {error}")
         return 1
-    print(f"Valid configuration: {len(coffees.records)} coffees, {len(profiles.records)} profiles, Beans Model T only")
+    print(f"Valid configuration and rules: {len(coffees.records)} coffees, {len(profiles.records)} profiles, Beans Model T only")
     return 0
 
 

@@ -40,7 +40,7 @@ class Detector(ABC):
 
 class TransparentRuleDetector(Detector):
     def __init__(self, config: dict[str, Any]):
-        self.config = config["analytics"]
+        self.config = config.get("analytics", config)
 
     @property
     def detector_id(self) -> str:

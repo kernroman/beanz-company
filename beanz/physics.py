@@ -352,7 +352,8 @@ def simulate_shot(
     sample_interval = 1.0 / sampling_rate
     maximum_duration = float(physics["max_shot_duration_s"])
     pump_tau = physics["pump_time_constant_s"]
-    pump_limit = machine["max_pressure_bar"]
+    physical_cap = min(machine["max_pressure_bar"], machine["hard_max_pressure_bar"])
+    pump_limit = physical_cap
     if "pump_degradation" in fault_set:
         pump_tau *= effects["pump_degradation_time_multiplier"]
         pump_limit *= effects["pump_degradation_pressure_fraction"]
@@ -390,7 +391,7 @@ def simulate_shot(
         weight_observation = noise_channels["beverage_weight_g"].observe(sample.beverage_g, initial)
         if "pressure_sensor_drift" in fault_set and pressure_observation is not None:
             pressure_observation += effects["pressure_sensor_drift_bar_per_s"] * sample.elapsed
-            pressure_observation = _clamp(pressure_observation, 0, machine["max_pressure_bar"])
+            pressure_observation = _clamp(pressure_observation, 0, physics["sensor_channels"]["pressure_bar"]["max"])
             flags.append("pressure_sensor_drift_suspected")
         if "temperature_sensor_drift" in fault_set and temperature_observation is not None:
             temperature_observation += effects["temperature_sensor_drift_c_per_s"] * sample.elapsed
@@ -468,7 +469,7 @@ def simulate_shot(
         pump_pressure = _clamp(pump_pressure, 0, pump_limit)
         elapsed = state.elapsed + dt
         ripple = physics["pump_ripple_amplitude_bar"] * math.sin(2 * math.pi * physics["pump_ripple_frequency_hz"] * elapsed)
-        pressure = _clamp(pump_pressure + ripple, 0, machine["max_pressure_bar"])
+        pressure = _clamp(pump_pressure + ripple, 0, pump_limit)
         channel_active = state.channel_active
         if "channelling" in fault_set and not channel_active:
             if elapsed >= physics["channel_trigger_time_s"] and pressure >= physics["channel_trigger_pressure_bar"]:

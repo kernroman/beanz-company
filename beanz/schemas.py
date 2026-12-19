@@ -42,7 +42,8 @@ SCHEMAS = {
         ("mean_pressure_bar", pa.float64()), ("pressure_std_bar", pa.float64()), ("max_flow_ml_s", pa.float64()),
         ("mean_flow_ml_s", pa.float64()), ("mean_temperature_c", pa.float64()), ("flow_surge_ratio", pa.float64()),
         ("missing_weight_fraction", pa.float64()), ("phase_count", pa.int64()), ("final_phase_holding", pa.bool_()),
-        ("quality_flags", pa.string()),
+        ("quality_flags", pa.string()), ("source_receipt_ids_json", pa.string()),
+        ("silver_rule_set_id", pa.string()), ("silver_rule_set_version", pa.int64()),
     ]),
     "telemetry": _schema([
         ("run_id", pa.string()), ("shot_event_id", pa.string()), ("shot_id", pa.string()),
@@ -89,6 +90,8 @@ SCHEMAS = {
         ("entity_id", pa.string()), ("detector_id", pa.string()), ("detector_version", pa.string()),
         ("analysis_method", pa.string()), ("issue_type", pa.string()), ("category", pa.string()), ("severity", pa.string()),
         ("score", pa.float64()), ("evidence_json", pa.string()), ("recommendation", pa.string()),
+        ("source_layer", pa.string()), ("rule_set_id", pa.string()), ("rule_set_version", pa.int64()),
+        ("rule_id", pa.string()), ("source_receipt_ids_json", pa.string()),
     ]),
     "daily_aggregates": _schema([
         ("run_id", pa.string()), ("shot_date", pa.string()), ("region", pa.string()), ("city", pa.string()),
@@ -107,6 +110,26 @@ SCHEMAS = {
         ("started_at_utc", pa.string()), ("ended_at_utc", pa.string()), ("shot_ids_json", pa.string()),
         ("shot_count", pa.int64()), ("sweet_spot_reached", pa.bool_()),
         ("attempts_to_sweet_spot", pa.int64()), ("censored", pa.bool_()), ("detector_version", pa.string()),
+        ("rule_set_id", pa.string()), ("rule_set_version", pa.int64()),
+    ]),
+    "gold_aggregates": _schema([
+        ("run_id", pa.string()), ("grain", pa.string()), ("coffee_id", pa.string()), ("coffee_name", pa.string()),
+        ("profile_id", pa.string()), ("profile_version", pa.int64()), ("profile_name", pa.string()),
+        ("profile_origin", pa.string()), ("user_id", pa.string()), ("shot_date", pa.string()),
+        ("region", pa.string()), ("city", pa.string()), ("household_id", pa.string()),
+        ("household_size", pa.int64()), ("machine_id", pa.string()), ("latitude", pa.float64()),
+        ("longitude", pa.float64()), ("shot_count", pa.int64()), ("active_users", pa.int64()),
+        ("active_machines", pa.int64()), ("beverage_mass_g", pa.float64()), ("mean_duration_s", pa.float64()),
+        ("successful_shots", pa.int64()), ("deviating_shots", pa.int64()), ("aborted_shots", pa.int64()),
+        ("failed_shots", pa.int64()), ("receipt_count", pa.int64()), ("duplicate_receipt_count", pa.int64()),
+        ("source_layers_json", pa.string()), ("configuration_id", pa.string()), ("configuration_version", pa.int64()),
+    ]),
+    "dial_in_summary": _schema([
+        ("sequence_id", pa.string()), ("run_id", pa.string()), ("user_id", pa.string()),
+        ("started_at_utc", pa.string()), ("ended_at_utc", pa.string()), ("shot_ids_json", pa.string()),
+        ("shot_count", pa.int64()), ("sweet_spot_reached", pa.bool_()),
+        ("attempts_to_sweet_spot", pa.int64()), ("censored", pa.bool_()), ("detector_version", pa.string()),
+        ("source_layers_json", pa.string()), ("configuration_id", pa.string()), ("configuration_version", pa.int64()),
     ]),
 }
 
@@ -121,10 +144,12 @@ DATASET_LAYERS = {
     "quarantine": "quarantine",
     "ground_truth": "diagnostics",
     "latent_telemetry": "diagnostics",
-    "findings": "gold",
+    "findings": "silver",
     "daily_aggregates": "gold",
     "profile_popularity": "gold",
-    "dial_in_sequences": "gold",
+    "dial_in_sequences": "silver",
+    "gold_aggregates": "gold",
+    "dial_in_summary": "gold",
 }
 
 SCHEMA_VERSION_VALUE = SCHEMA_VERSION

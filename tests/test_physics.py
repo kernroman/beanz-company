@@ -7,7 +7,9 @@ import statistics
 
 import pytest
 
+from beanz.config import validate_config
 from beanz.physics import AR1Noise, ShotInputs, _resistance_terms, _viscosity, simulate_shot
+from beanz.profiles import validate_profile
 
 
 def test_healthy_standard_shot_and_darcy_invariant(config: dict, fixed_profile: dict, shot_inputs: ShotInputs) -> None:
@@ -117,3 +119,26 @@ def test_physical_mass_balance_and_monotonicity(config: dict, fixed_profile: dic
     assert all(later >= earlier - 1e-9 for earlier, later in zip(weights, weights[1:]))
     yields = [row["extracted_solids_g"] for row in truth["diagnostic_trace"]]
     assert all(later >= earlier for earlier, later in zip(yields, yields[1:]))
+
+
+def test_hard_ten_bar_cap_applies_to_targets_physics_ripple_and_sensors(config: dict, fixed_profile: dict, shot_inputs: ShotInputs) -> None:
+    assert config["machine"]["hard_max_pressure_bar"] == 10.0
+    assert config["physics"]["sensor_channels"]["pressure_bar"]["max"] == 10.0
+    invalid = copy.deepcopy(fixed_profile)
+    invalid["phases"][0]["pressure_start_bar"] = 10.1
+    invalid["phases"][0]["pressure_end_bar"] = 10.1
+    assert any("pressure_start_bar" in error for error in validate_profile(invalid, config))
+    configured = copy.deepcopy(config)
+    configured["machine"]["hard_max_pressure_bar"] = 11.0
+    configured["machine"]["max_pressure_bar"] = 11.0
+    assert any("hard maximum" in error for error in validate_config(configured))
+    configured = copy.deepcopy(config)
+    configured["physics"]["pump_ripple_amplitude_bar"] = 2.0
+    profile = copy.deepcopy(fixed_profile)
+    profile["phases"][0]["pressure_start_bar"] = 10.0
+    profile["phases"][0]["pressure_end_bar"] = 10.0
+    result = simulate_shot(profile, shot_inputs, configured, faults={"pressure_sensor_drift"}, noise_seed=42, include_internal_trace=True)
+    assert result.internal_trace
+    assert all(0 <= row["pressure_bar"] <= 10.0 for row in result.internal_trace)
+    assert all(0 <= row["pump_command_bar"] <= 10.0 for row in result.internal_trace)
+    assert all(0 <= row["pressure_bar"] <= 10.0 for row in result.telemetry if row["pressure_bar"] is not None)

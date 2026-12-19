@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import csv
 import io
 import json
@@ -11,9 +12,13 @@ import pytest
 from beanz import MACHINE_MODEL_ID, SCHEMA_VERSION
 from beanz.analytics import Analytics, DashboardFilters
 from beanz.config import load_config
-from beanz.exports import TIME_SERIES_COLUMNS, export_aggregate_csv, export_time_series_csv
+from beanz.exports import TIME_SERIES_COLUMNS, combine_csv, export_aggregate_csv, export_bronze_aggregate_csv, export_bronze_time_series_csv, export_table_csv, export_time_series_csv
 from beanz.generation import GenerationService
+from beanz.gold import build_gold, gold_rows
+from beanz.manifests import document_hash, latest_manifest
 from beanz.reports import generate_html_report
+from beanz.rules import RuleStore
+from beanz.silver import build_silver, preview_silver
 from beanz.storage import RunStorage
 from conftest import ROOT
 
@@ -23,6 +28,7 @@ def small_run(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict, dic
     root = tmp_path_factory.mktemp("beanz-integration")
     shutil.copytree(ROOT / "data" / "coffee", root / "coffee")
     shutil.copytree(ROOT / "data" / "profiles", root / "profiles")
+    shutil.copytree(ROOT / "data" / "rules", root / "rules")
     config = load_config({"limits": {"min_duration_days": 1}})
     simulation = config["simulation"]
     simulation.update({
@@ -95,7 +101,7 @@ def test_rebuild_is_idempotent(small_run: tuple[Path, dict, dict]) -> None:
     root, config, run = small_run
     storage = RunStorage(root)
     run_id = run["run_id"]
-    before = {name: storage.read_dataset(run_id, name) for name in ("shots", "telemetry", "findings", "daily_aggregates", "dial_in_sequences")}
+    before = {name: storage.read_dataset(run_id, name) for name in ("shots", "telemetry", "findings", "gold_aggregates", "dial_in_sequences", "dial_in_summary")}
     rebuilt = GenerationService(str(root), config).rebuild(run_id)
     after = {name: storage.read_dataset(run_id, name) for name in before}
     assert before == after
@@ -140,6 +146,9 @@ def test_filters_analytics_drilldown_and_diagnostics(small_run: tuple[Path, dict
     assert diagnostic["latent_telemetry"]
     assert diagnostic["profile"]["profile_id"] == first["profile_id"]
     for sequence in analytics.dial_in_sequences():
+        assert sequence["attempts_to_sweet_spot"] is None
+        assert sequence["censored"] is None
+    for sequence in analytics.storage.read_dataset(run["run_id"], "dial_in_summary"):
         assert sequence["censored"] == (not sequence["sweet_spot_reached"])
         if sequence["censored"]:
             assert sequence["attempts_to_sweet_spot"] is None
@@ -158,7 +167,7 @@ def test_csv_exports_and_html_report(small_run: tuple[Path, dict, dict]) -> None
     rows = list(reader)
     expected_samples = sum(1 for batch in storage.iter_dataset(run_id, "telemetry") for row in batch if row["shot_event_id"] == shot["shot_event_id"])
     assert len(rows) == expected_samples
-    assert all(row["run_id"] == run_id and row["shot_id"] == shot["shot_event_id"] for row in rows)
+    assert all(row["layer"] == "silver" and row["run_id"] == run_id and row["shot_id"] == shot["shot_event_id"] for row in rows)
     assert all(row["elapsed_time_s"].count(".") == 1 and len(row["elapsed_time_s"].split(".")[1]) == 6 for row in rows)
     aggregate = export_aggregate_csv(storage, [run_id], {run_id: DashboardFilters()}, "run", ["pressure", "beverage_weight", "shot_duration"], ["mean", "min", "max"])
     aggregate_rows = list(csv.DictReader(io.StringIO(aggregate)))
@@ -178,6 +187,7 @@ def test_csv_exports_and_html_report(small_run: tuple[Path, dict, dict]) -> None
 def test_malformed_deliveries_are_quarantined(tmp_path: Path) -> None:
     shutil.copytree(ROOT / "data" / "coffee", tmp_path / "coffee")
     shutil.copytree(ROOT / "data" / "profiles", tmp_path / "profiles")
+    shutil.copytree(ROOT / "data" / "rules", tmp_path / "rules")
     config = load_config({"limits": {"min_duration_days": 1}})
     config["simulation"].update({"households": 1, "min_people": 1, "max_people": 1, "duration_days": 1, "shots_per_user_day_mean": 5.0, "batch_size": 2})
     config["simulation"]["fault_probabilities"] = {name: 0.0 for name in config["simulation"]["fault_probabilities"]}
@@ -204,6 +214,7 @@ def test_export_preserves_missing_measurements(tmp_path: Path, config: dict) -> 
     assert row["pressure_bar"] == "0.000000"
     empty_aggregate = export_aggregate_csv(storage, [run_id], {run_id: DashboardFilters(shot_id="not-present")}, "run", ["pressure"], ["mean"])
     empty_row = list(csv.DictReader(io.StringIO(empty_aggregate)))[0]
+    assert empty_row["layer"] == "silver"
     assert empty_row["run_id"] == run_id
     assert empty_row["mean_pressure_bar"] == ""
 
@@ -218,3 +229,99 @@ def test_run_deletion_removes_all_children(tmp_path: Path) -> None:
     storage.delete_run(run_id)
     assert not path.exists()
     assert storage.list_runs() == []
+
+
+def test_silver_rule_preview_versions_and_source_lineage(small_run: tuple[Path, dict, dict]) -> None:
+    root, _, run = small_run
+    storage = RunStorage(root)
+    run_id = run["run_id"]
+    store = RuleStore(root)
+    current = store.load("silver")
+    before = storage.count(run_id, "shots")
+    preview = preview_silver(storage, run_id, current, 5)
+    assert preview["counts"]["received"] == 5
+    assert len(preview["samples"]) == 5
+    assert storage.count(run_id, "shots") == before
+    edited = copy.deepcopy(current)
+    quality = next(rule for rule in edited["rules"] if rule["rule_id"] == "quality_flags")
+    quality["parameters"]["missing_weight_threshold"] = 0.6
+    saved = store.save("silver", edited)
+    assert saved["version"] == current["version"] + 1
+    assert store.load("silver", current["version"])["version"] == current["version"]
+    previous_manifest = latest_manifest(storage, run_id, "silver")
+    result = build_silver(storage, run_id, saved)
+    manifest = result["manifest"]
+    assert manifest["configuration"]["version"] == saved["version"]
+    assert manifest["configuration_sha256"] == document_hash(saved)
+    assert manifest["input_lineage"][0]["layer"] == "bronze"
+    assert manifest["input_lineage"][0]["dataset"] == "receipts"
+    assert manifest["build_id"] != previous_manifest["build_id"]
+    repeated = build_silver(storage, run_id, saved)
+    assert repeated["manifest"]["build_id"] == manifest["build_id"]
+    assert repeated["metrics"]["generated_shots"] - repeated["metrics"]["curated_shots"] == repeated["metrics"]["missing_transmissions"]
+    assert repeated["metrics"]["curated_users"] > 0
+    findings = storage.read_dataset(run_id, "findings")
+    assert all(row["source_layer"] == "silver" and row["rule_set_version"] == saved["version"] for row in findings)
+    invalid = copy.deepcopy(saved)
+    next(rule for rule in invalid["rules"] if rule["rule_id"] == "shot_analysis")["parameters"]["ground_truth"] = True
+    assert any("ground_truth" in error for error in store.validate_silver(invalid))
+
+
+def test_gold_optional_bronze_and_reproducible_manifest(small_run: tuple[Path, dict, dict]) -> None:
+    root, _, run = small_run
+    storage = RunStorage(root)
+    run_id = run["run_id"]
+    store = RuleStore(root)
+    current = store.load("gold")
+    candidate = copy.deepcopy(current)
+    candidate["source_layers"] = ["silver", "bronze"]
+    saved = store.save("gold", candidate)
+    result = build_gold(storage, run_id, saved)
+    rows = gold_rows(storage, run_id)
+    assert {"coffee", "profile", "user", "time_period"}.issubset({row["grain"] for row in rows})
+    run_row = next(row for row in rows if row["grain"] == "run")
+    assert run_row["receipt_count"] == storage.count(run_id, "receipts")
+    assert run_row["duplicate_receipt_count"] >= 0
+    assert json.loads(run_row["source_layers_json"]) == ["silver", "bronze"]
+    manifest = result["manifest"]
+    assert {row["layer"] for row in manifest["input_lineage"]} == {"silver", "bronze"}
+    assert manifest["configuration_sha256"] == document_hash(saved)
+    repeated = build_gold(storage, run_id, saved)
+    assert repeated["manifest"]["build_id"] == manifest["build_id"]
+    changed = copy.deepcopy(saved)
+    changed["filters"] = {"city": "Vienna"}
+    changed_saved = store.save("gold", changed)
+    changed_result = build_gold(storage, run_id, changed_saved)
+    assert changed_result["manifest"]["build_id"] != manifest["build_id"]
+    assert (storage.run_dir(run_id) / "manifests" / "gold" / f"{manifest['build_id']}.json").exists()
+
+
+def test_layer_and_receipt_aware_exports(small_run: tuple[Path, dict, dict]) -> None:
+    root, _, run = small_run
+    storage = RunStorage(root)
+    run_id = run["run_id"]
+    shot = storage.read_dataset(run_id, "shots", 1)[0]
+    filters = {run_id: DashboardFilters(shot_id=shot["shot_event_id"])}
+    silver = export_time_series_csv(storage, [run_id], filters)
+    bronze = export_bronze_time_series_csv(storage, [run_id], filters)
+    silver_rows = list(csv.DictReader(io.StringIO(silver)))
+    bronze_rows = list(csv.DictReader(io.StringIO(bronze)))
+    assert silver_rows and bronze_rows
+    assert {row["layer"] for row in silver_rows} == {"silver"}
+    assert {row["layer"] for row in bronze_rows} == {"bronze"}
+    assert all(row["receipt_id"] == "" for row in silver_rows)
+    assert all(row["receipt_id"] for row in bronze_rows)
+    assert len(bronze_rows) >= len(silver_rows)
+    combined = list(csv.DictReader(io.StringIO(combine_csv([silver, bronze]))))
+    assert {row["layer"] for row in combined} == {"silver", "bronze"}
+    bronze_aggregate = list(csv.DictReader(io.StringIO(export_bronze_aggregate_csv(storage, [run_id], filters, "receipt", ["pressure"], ["mean"]))))
+    assert bronze_aggregate
+    assert all(row["layer"] == "bronze" and row["receipt_id"] for row in bronze_aggregate)
+    receipt_id = bronze_aggregate[0]["receipt_id"]
+    subset = list(csv.DictReader(io.StringIO(export_table_csv(storage, run_id, "bronze", "receipts", DashboardFilters(receipt_id=receipt_id)))))
+    assert len(subset) == 1
+    assert subset[0]["layer"] == "bronze"
+    gold = list(csv.DictReader(io.StringIO(export_table_csv(storage, run_id, "gold", "gold_aggregates"))))
+    assert gold and all(row["layer"] == "gold" and row["source_layers_json"] for row in gold)
+    with pytest.raises(ValueError, match="Shot filtering"):
+        export_table_csv(storage, run_id, "silver", "households", DashboardFilters(shot_id=shot["shot_event_id"]))

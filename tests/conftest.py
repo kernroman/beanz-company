@@ -21,17 +21,20 @@ def config() -> dict:
 def catalog_root(tmp_path: Path) -> Path:
     shutil.copytree(ROOT / "data" / "coffee", tmp_path / "coffee")
     shutil.copytree(ROOT / "data" / "profiles", tmp_path / "profiles")
+    shutil.copytree(ROOT / "data" / "rules", tmp_path / "rules")
     return tmp_path
 
 
 @pytest.fixture
 def fixed_profile() -> dict:
-    return json.loads((ROOT / "data" / "profiles" / "default_fixed_9_bar.json").read_text(encoding="utf-8"))
+    document = json.loads((ROOT / "data" / "profiles" / "profiles.json").read_text(encoding="utf-8"))
+    return next(row for row in document["profiles"] if row["profile_id"] == "default_fixed_9_bar")
 
 
 @pytest.fixture
 def flow_profile() -> dict:
-    return json.loads((ROOT / "data" / "profiles" / "default_flow_decline.json").read_text(encoding="utf-8"))
+    document = json.loads((ROOT / "data" / "profiles" / "profiles.json").read_text(encoding="utf-8"))
+    return next(row for row in document["profiles"] if row["profile_id"] == "default_flow_decline")
 
 
 @pytest.fixture

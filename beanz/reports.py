@@ -5,6 +5,7 @@ import json
 from typing import Any
 
 from beanz.analytics import Analytics, DashboardFilters
+from beanz.manifests import latest_manifest
 from beanz.util import utc_now
 from beanz.visualization import comparison_figure, map_figure, trend_figure
 
@@ -31,7 +32,32 @@ def generate_html_report(analytics: Analytics, filters: DashboardFilters | None 
     points = analytics.map_points(filters)
     findings = analytics.findings(filters, 200)
     shots = analytics.filtered_shots(filters, 25)
-    sequences = analytics.dial_in_sequences(filters, 200)
+    sequences = analytics.storage.read_dataset(analytics.run_id, "dial_in_summary", 200)
+    if not sequences:
+        sequences = analytics.dial_in_sequences(filters, 200)
+    elif filters.active():
+        shot_ids = {row["shot_event_id"] for row in analytics.filtered_shots(filters, 5000)}
+        sequences = [row for row in sequences if shot_ids.intersection(json.loads(row["shot_ids_json"]))]
+    manifest = latest_manifest(analytics.storage, analytics.run_id, "gold")
+    gold_lineage = ""
+    if manifest:
+        configuration = manifest["configuration"]
+        lineage = {
+            "build_id": manifest["build_id"],
+            "status": manifest["status"],
+            "configuration_id": configuration["configuration_id"],
+            "configuration_version": configuration["version"],
+            "source_layers": configuration["source_layers"],
+            "configuration_sha256": manifest["configuration_sha256"],
+            "input_hash": manifest["input_hash"],
+        }
+        gold_lineage = f"<h2>Gold build lineage</h2><pre>{_escape(json.dumps(lineage, indent=2))}</pre>"
+        for batch in analytics.storage.iter_dataset(analytics.run_id, "gold_aggregates"):
+            run_row = next((row for row in batch if row["grain"] == "run"), None)
+            if run_row and "bronze" in configuration["source_layers"]:
+                gold_lineage += f"<p>Optional Bronze scope: {run_row.get('receipt_count')} receipts and {run_row.get('duplicate_receipt_count')} repeat deliveries.</p>"
+            if run_row:
+                break
     charts: list[str] = []
     if trends:
         charts.append(trend_figure(trends).to_html(full_html=False, include_plotlyjs=True, config={"responsive": True}))
@@ -108,7 +134,8 @@ th,td{{border:1px solid #ccc;padding:.45rem;text-align:left;vertical-align:top}}
 <h1>Beanz synthetic analytics report</h1>
 <div class="meta"><strong>Run:</strong> {_escape(run['name'])}<br><strong>Run ID:</strong> {_escape(run['run_id'])}<br>
 <strong>Generated:</strong> {_escape(run.get('created_at_utc'))}<br><strong>Completed:</strong> {_escape(run.get('completed_at_utc'))}<br>
-<strong>Report generated:</strong> {_escape(utc_now())}<br><strong>Detector:</strong> {_escape(run.get('detector_version'))}</div>
+<strong>Report generated:</strong> {_escape(utc_now())}<br><strong>Detector:</strong> {_escape(run.get('detector_version') or run.get('silver_rule_set_id'))}</div>
+{gold_lineage}
 <h2>Active filters</h2><pre>{_escape(filter_text)}</pre>
 <h2>KPI summaries</h2>{_table(kpi_rows, [('metric', 'Metric'), ('value', 'Value'), ('definition', 'Definition / denominator')])}
 <h2>Charts</h2>{''.join(charts) if charts else '<p>No data matches the active filters.</p>'}

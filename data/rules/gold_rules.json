@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "configuration_id": "gold_default",
+  "version": 1,
+  "updated_at_utc": "2026-01-01T00:00:00Z",
+  "source_layers": ["silver"],
+  "grains": ["run", "coffee", "profile", "user", "time_period", "region", "household", "household_size", "machine"],
+  "measures": ["shot_count", "active_users", "active_machines", "beverage_mass_g", "mean_duration_s", "successful_shots", "deviating_shots", "aborted_shots", "failed_shots", "receipt_count", "duplicate_receipt_count"],
+  "filters": {},
+  "denominators": {
+    "shots_per_active_user": "shot_count / active_users",
+    "success_rate": "successful_shots / shot_count",
+    "deviation_rate": "deviating_shots / shot_count",
+    "abort_rate": "aborted_shots / shot_count",
+    "transmission_completeness": "curated unique shots / expected transmissions for the whole run"
+  },
+  "sweet_spot": {
+    "ratio_min": 1.8,
+    "ratio_max": 2.2,
+    "duration_min_s": 25.0,
+    "duration_max_s": 40.0,
+    "outcome": "successful"
+  }
+}

@@ -4,10 +4,7 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from beanz import SCHEMA_VERSION
-from beanz.detectors import TransparentRuleDetector
 from beanz.storage import RunStorage
-from beanz.util import deterministic_id
 
 
 @dataclass
@@ -17,12 +14,15 @@ class DashboardFilters:
     region: str | None = None
     city: str | None = None
     household_size: int | None = None
+    household_id: str | None = None
     machine_id: str | None = None
     user_id: str | None = None
     profile_id: str | None = None
+    profile_version: int | None = None
     coffee_id: str | None = None
     issue_type: str | None = None
     shot_id: str | None = None
+    receipt_id: str | None = None
 
     def active(self) -> dict[str, Any]:
         return {key: value for key, value in asdict(self).items() if value not in (None, "")}
@@ -49,9 +49,11 @@ class Analytics:
             "region": ("h.region = ?", filters.region),
             "city": ("h.city = ?", filters.city),
             "household_size": ("h.household_size = ?", filters.household_size),
+            "household_id": ("s.household_id = ?", filters.household_id),
             "machine_id": ("s.machine_id = ?", filters.machine_id),
             "user_id": ("s.user_id = ?", filters.user_id),
             "profile_id": ("s.profile_id = ?", filters.profile_id),
+            "profile_version": ("s.profile_version = ?", filters.profile_version),
             "coffee_id": ("s.coffee_id = ?", filters.coffee_id),
             "shot_id": ("s.shot_event_id = ?", filters.shot_id),
         }
@@ -62,6 +64,9 @@ class Analytics:
         if filters.issue_type:
             conditions.append("EXISTS (SELECT 1 FROM findings f WHERE f.run_id = s.run_id AND f.shot_event_id = s.shot_event_id AND f.issue_type = ?)")
             parameters.append(filters.issue_type)
+        if filters.receipt_id:
+            conditions.append("EXISTS (SELECT 1 FROM receipts r WHERE r.run_id = s.run_id AND r.shot_event_id = s.shot_event_id AND r.receipt_id = ?)")
+            parameters.append(filters.receipt_id)
         cte = f"""
             WITH filtered_shots AS (
                 SELECT s.*, h.household_size, h.city, h.region, h.latitude, h.longitude
@@ -238,137 +243,7 @@ class Analytics:
         return selected
 
 
-def build_gold(storage: RunStorage, run_id: str, config: dict[str, Any]) -> dict[str, int]:
-    for dataset in ("findings", "daily_aggregates", "profile_popularity", "dial_in_sequences"):
-        storage.reset_dataset(run_id, dataset)
-    detector = TransparentRuleDetector(config)
-    finding_buffer: list[dict[str, Any]] = []
-    finding_count = 0
-    for shots in storage.iter_dataset(run_id, "shots"):
-        for finding in detector.detect(shots):
-            finding_buffer.append(
-                {
-                    "finding_id": deterministic_id(run_id, finding.shot_event_id, detector.detector_id, finding.issue_type),
-                    "run_id": run_id,
-                    "shot_event_id": finding.shot_event_id,
-                    "entity_id": finding.entity_id,
-                    "detector_id": detector.detector_id,
-                    "detector_version": detector.version,
-                    "analysis_method": detector.analysis_method,
-                    "issue_type": finding.issue_type,
-                    "category": finding.category,
-                    "severity": finding.severity,
-                    "score": finding.score,
-                    "evidence_json": json.dumps(finding.evidence, sort_keys=True),
-                    "recommendation": finding.recommendation,
-                    "schema_version": SCHEMA_VERSION,
-                }
-            )
-            finding_count += 1
-            if len(finding_buffer) >= 5000:
-                storage.append_batch(run_id, "findings", finding_buffer)
-                finding_buffer.clear()
-    if finding_buffer:
-        storage.append_batch(run_id, "findings", finding_buffer)
-    connection = storage.connect(run_id)
-    try:
-        daily = _rows(connection.execute("""
-            SELECT s.shot_date, h.region, h.city, s.profile_id, s.coffee_id,
-                   COUNT(*) AS shot_count, COUNT(DISTINCT s.user_id) AS active_users,
-                   COUNT(DISTINCT s.machine_id) AS active_machines,
-                   COALESCE(SUM(s.final_beverage_g), 0) AS beverage_g,
-                   AVG(s.duration_s) AS mean_duration_s,
-                   COUNT(*) FILTER (WHERE s.outcome = 'successful') AS successful_shots,
-                   COUNT(*) FILTER (WHERE s.outcome = 'completed_deviating') AS deviating_shots,
-                   COUNT(*) FILTER (WHERE s.outcome = 'aborted') AS aborted_shots,
-                   COUNT(*) FILTER (WHERE s.outcome = 'failed') AS failed_shots
-            FROM shots s JOIN households h ON h.household_id = s.household_id
-            WHERE s.run_id = ?
-            GROUP BY s.shot_date, h.region, h.city, s.profile_id, s.coffee_id
-            ORDER BY s.shot_date, h.region, h.city, s.profile_id, s.coffee_id
-        """, [run_id]))
-        daily_rows = [
-            {**row, "run_id": run_id, "detector_version": detector.version, "schema_version": SCHEMA_VERSION}
-            for row in daily
-        ]
-        storage.append_batch(run_id, "daily_aggregates", daily_rows)
-        popularity = _rows(connection.execute("""
-            SELECT profile_id, profile_version, profile_name, profile_origin, COUNT(*) AS shot_count,
-                   COUNT(DISTINCT user_id) AS active_users
-            FROM shots WHERE run_id = ?
-            GROUP BY profile_id, profile_version, profile_name, profile_origin
-            ORDER BY shot_count DESC, profile_id, profile_version
-        """, [run_id]))
-        popularity_rows = [
-            {**row, "run_id": run_id, "detector_version": detector.version, "schema_version": SCHEMA_VERSION}
-            for row in popularity
-        ]
-        storage.append_batch(run_id, "profile_popularity", popularity_rows)
-        analytics = config["analytics"]
-        gap_seconds = analytics["max_dial_in_gap_hours"] * 3600
-        sequences = _rows(connection.execute("""
-            WITH ordered AS (
-                SELECT s.user_id, s.shot_event_id, s.shot_timestamp_utc, s.beverage_ratio, s.duration_s, s.outcome,
-                       LAG(CAST(s.shot_timestamp_utc AS TIMESTAMPTZ)) OVER (
-                           PARTITION BY s.user_id ORDER BY CAST(s.shot_timestamp_utc AS TIMESTAMPTZ), s.shot_event_id
-                       ) AS previous_ts
-                FROM shots s WHERE s.run_id = ?
-            ), marked AS (
-                SELECT *, CASE WHEN previous_ts IS NULL OR
-                    date_diff('second', previous_ts, CAST(shot_timestamp_utc AS TIMESTAMPTZ)) > ?
-                    THEN 1 ELSE 0 END AS new_sequence
-                FROM ordered
-            ), numbered AS (
-                SELECT *, SUM(new_sequence) OVER (
-                    PARTITION BY user_id ORDER BY CAST(shot_timestamp_utc AS TIMESTAMPTZ), shot_event_id
-                    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-                ) AS sequence_number
-                FROM marked
-            )
-            SELECT user_id, sequence_number, MIN(shot_timestamp_utc) AS started_at_utc,
-                   MAX(shot_timestamp_utc) AS ended_at_utc, COUNT(*) AS shot_count,
-                   LIST(shot_event_id ORDER BY CAST(shot_timestamp_utc AS TIMESTAMPTZ), shot_event_id) AS shot_ids,
-                   LIST(CASE WHEN beverage_ratio BETWEEN ? AND ? AND duration_s BETWEEN ? AND ?
-                             AND outcome = 'successful' THEN 1 ELSE 0 END
-                        ORDER BY CAST(shot_timestamp_utc AS TIMESTAMPTZ), shot_event_id) AS sweet_flags
-            FROM numbered
-            GROUP BY user_id, sequence_number
-            HAVING COUNT(*) >= ?
-            ORDER BY user_id, started_at_utc
-        """, [
-            run_id,
-            gap_seconds,
-            analytics["sweet_spot_ratio_min"],
-            analytics["sweet_spot_ratio_max"],
-            analytics["sweet_spot_duration_min_s"],
-            analytics["sweet_spot_duration_max_s"],
-            analytics["min_sequence_shots"],
-        ]))
-    finally:
-        connection.close()
-    sequence_rows: list[dict[str, Any]] = []
-    for sequence in sequences:
-        flags = list(sequence["sweet_flags"])
-        reached = 1 in flags
-        attempts = flags.index(1) + 1 if reached else None
-        shot_ids = list(sequence["shot_ids"])
-        sequence_rows.append(
-            {
-                "sequence_id": deterministic_id("dial-in-v1", sequence["user_id"], sequence["started_at_utc"], shot_ids),
-                "run_id": run_id,
-                "user_id": sequence["user_id"],
-                "started_at_utc": sequence["started_at_utc"],
-                "ended_at_utc": sequence["ended_at_utc"],
-                "shot_ids_json": json.dumps(shot_ids),
-                "shot_count": sequence["shot_count"],
-                "sweet_spot_reached": reached,
-                "attempts_to_sweet_spot": attempts,
-                "censored": not reached,
-                "detector_version": detector.version,
-                "schema_version": SCHEMA_VERSION,
-            }
-        )
-    storage.append_batch(run_id, "dial_in_sequences", sequence_rows)
-    counts = {"findings": finding_count, "dial_in_sequences": len(sequence_rows)}
-    storage.update_run(run_id, detector_version=detector.version, analytics_configuration=analytics, counts={**storage.load_run(run_id).get("counts", {}), **counts})
-    return counts
+def build_gold(storage: RunStorage, run_id: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
+    from beanz.gold import build_gold as build
+
+    return build(storage, run_id)["counts"]

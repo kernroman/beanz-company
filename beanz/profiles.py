@@ -35,8 +35,10 @@ def validate_condition(condition: object, config: dict[str, Any], prefix: str, p
         maximum = limits["max_phase_duration_s"] if phase else config["physics"]["max_shot_duration_s"]
         if not 0 < value <= maximum:
             errors.append(f"{prefix}.value: duration must be greater than 0 and no more than {maximum} s")
-    elif kind == "pressure" and not 0 <= value <= limits["max_pressure_target_bar"]:
-        errors.append(f"{prefix}.value: pressure must be between 0 and {limits['max_pressure_target_bar']} bar")
+    elif kind == "pressure":
+        maximum_pressure = min(limits["max_pressure_target_bar"], config["machine"].get("hard_max_pressure_bar", 10.0))
+        if not 0 <= value <= maximum_pressure:
+            errors.append(f"{prefix}.value: pressure must be between 0 and {maximum_pressure} bar")
     elif kind == "beverage_weight" and not 0 < value <= limits["max_beverage_target_g"]:
         errors.append(f"{prefix}.value: beverage weight must be between 0 and {limits['max_beverage_target_g']} g")
     return errors
@@ -86,10 +88,11 @@ def validate_profile(profile: object, config: dict[str, Any]) -> list[str]:
         if not _number(temperature) or not limits["min_temperature_c"] <= temperature <= limits["max_temperature_c"]:
             errors.append(f"{prefix}.temperature_c: must be {limits['min_temperature_c']}-{limits['max_temperature_c']} °C")
         if mode == "pressure":
+            maximum_pressure = min(limits["max_pressure_target_bar"], config["machine"].get("hard_max_pressure_bar", 10.0))
             for field in ("pressure_start_bar", "pressure_end_bar"):
                 value = phase.get(field)
-                if not _number(value) or not 0 <= value <= limits["max_pressure_target_bar"]:
-                    errors.append(f"{prefix}.{field}: must be 0-{limits['max_pressure_target_bar']} bar")
+                if not _number(value) or not 0 <= value <= maximum_pressure:
+                    errors.append(f"{prefix}.{field}: must be 0-{maximum_pressure} bar")
         elif mode == "flow":
             for field in ("flow_start_ml_s", "flow_end_ml_s"):
                 value = phase.get(field)

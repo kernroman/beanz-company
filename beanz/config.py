@@ -49,6 +49,17 @@ def validate_config(config: dict[str, Any]) -> list[str]:
         errors.append(f"machine.model_id: only {MACHINE_MODEL_ID} is supported")
     physics = config.get("physics", {})
     limits = config.get("limits", {})
+    hard_maximum = machine.get("hard_max_pressure_bar")
+    if not isinstance(hard_maximum, (int, float)) or hard_maximum != 10.0:
+        errors.append("machine.hard_max_pressure_bar: Beans Model T has a fixed hard maximum of 10 bar")
+        hard_maximum = 10.0
+    if machine.get("max_pressure_bar", hard_maximum) > hard_maximum:
+        errors.append("machine.max_pressure_bar: cannot exceed the 10-bar hard physical maximum")
+    if limits.get("max_pressure_target_bar", hard_maximum) > hard_maximum:
+        errors.append("limits.max_pressure_target_bar: cannot exceed the 10-bar hard physical maximum")
+    pressure_sensor = physics.get("sensor_channels", {}).get("pressure_bar", {})
+    if pressure_sensor.get("min") != 0.0 or pressure_sensor.get("max") != hard_maximum:
+        errors.append("physics.sensor_channels.pressure_bar: documented sensor range must be [0,10] bar")
     timestep = physics.get("timestep_s", 1)
     if not 0 < timestep <= limits.get("max_physics_timestep_s", 0.01):
         errors.append("physics.timestep_s: must be positive and no greater than 0.010 s")

@@ -4,6 +4,8 @@
 
 Configuration and telemetry use seconds, bar, mL/s, °C, and grams. The solver converts pressure to Pa (`1 bar = 100000 Pa`) and volumetric flow to m³/s (`1 mL/s = 1e-6 m³/s`). Thermodynamic calculations use kelvin. The default fixed integration step is 0.005 s and validation rejects steps above 0.010 s. Telemetry defaults to 10 Hz and diagnostic latent traces default to 1 Hz; neither changes the integration step.
 
+The Beans Model T has a fixed hard physical maximum of **10 bar**. Pressure targets above 10 bar are invalid. Pump commands, degraded/faulted operation, first-order response, ripple, realized physical pressure, and pressure-sensor observations are all clamped to their documented bounds and can never exceed 10 bar. The pressure sensor range is exactly `[0,10]` bar.
+
 This is a synthetic demonstration model, not a validated engineering model.
 
 ## Coupled state

@@ -9,7 +9,6 @@ from typing import Any, Callable
 from beanz import MACHINE_MODEL_ID, MACHINE_MODEL_NAME, SCHEMA_VERSION, __version__
 from beanz.catalog import Catalog
 from beanz.config import ConfigError, effective_physics, validate_simulation
-from beanz.curation import curate_run
 from beanz.physics import ShotInputs, simulate_shot
 from beanz.storage import RunStorage
 from beanz.transmission import TransmissionSimulator
@@ -114,27 +113,21 @@ class GenerationService:
             if progress:
                 progress("fleet", 0, None, "Generating synthetic Austrian households and Beans Model T instances")
             fleet = self._generate_fleet(run_config, profile_snapshots, coffee_snapshots)
-            for dataset in ("households", "users", "machines", "user_profile_assignments"):
-                rows = [{**row, "schema_version": SCHEMA_VERSION} for row in fleet[dataset]]
-                self.storage.replace_dataset(run_id, dataset, rows)
             counts = self._generate_shots(run_id, run_config, fleet, progress)
             if progress:
-                progress("curation", counts["generated_shots"], counts["generated_shots"], "Validating, deduplicating, and curating bronze receipts")
-            metrics = curate_run(self.storage, run_id)
-            if progress:
-                progress("analytics", metrics["curated_shots"], metrics["curated_shots"], "Building reproducible gold aggregates and heuristic findings")
-            from beanz.analytics import build_gold
+                progress("curation", counts["generated_shots"], counts["generated_shots"], "Building silver from bronze through versioned rules")
+            from beanz.silver import build_silver
 
-            gold_counts = build_gold(self.storage, run_id, run_config)
-            status = "completed" if metrics["curated_shots"] == metrics["expected_transmissions"] and metrics["quarantined_records"] == 0 else "partial"
-            metrics.update(gold_counts)
-            self.storage.update_run(
-                run_id,
-                status=status,
-                counts=metrics,
-                completed_at_utc=utc_now(),
-                completed_stages=["configured", "generation", "bronze", "silver", "gold"],
-            )
+            silver_result = build_silver(self.storage, run_id)
+            metrics = silver_result["metrics"]
+            if progress:
+                progress("analytics", metrics["curated_shots"], metrics["curated_shots"], "Building configurable gold aggregates from declared source layers")
+            from beanz.gold import build_gold
+
+            gold_result = build_gold(self.storage, run_id)
+            metrics = gold_result["counts"]
+            status = gold_result["status"]
+            self.storage.update_run(run_id, completed_at_utc=utc_now())
             if progress:
                 progress("completed", metrics["curated_shots"], metrics["generated_shots"], f"Run {status}: {metrics['curated_shots']} curated shots")
             return self.storage.load_run(run_id)
@@ -147,12 +140,15 @@ class GenerationService:
         config = run["configuration"]
         self.storage.update_run(run_id, status="running", errors=[])
         try:
-            metrics = curate_run(self.storage, run_id)
-            from beanz.analytics import build_gold
+            from beanz.manifests import latest_manifest
+            from beanz.silver import build_silver
+            from beanz.gold import build_gold
 
-            metrics.update(build_gold(self.storage, run_id, config))
-            status = "completed" if metrics["curated_shots"] == metrics["expected_transmissions"] and metrics["quarantined_records"] == 0 else "partial"
-            self.storage.update_run(run_id, status=status, counts=metrics, completed_at_utc=utc_now())
+            silver_manifest = latest_manifest(self.storage, run_id, "silver")
+            gold_manifest = latest_manifest(self.storage, run_id, "gold")
+            build_silver(self.storage, run_id, silver_manifest["configuration"] if silver_manifest else None)
+            build_gold(self.storage, run_id, gold_manifest["configuration"] if gold_manifest else None)
+            self.storage.update_run(run_id, completed_at_utc=utc_now())
             return self.storage.load_run(run_id)
         except Exception as exc:
             self.storage.update_run(run_id, status="failed", errors=[str(exc)])
@@ -374,6 +370,12 @@ class GenerationService:
                             "shot": shot,
                             "telemetry": telemetry,
                             "ground_truth": result.ground_truth,
+                            "entities": {
+                                "household": context["household"],
+                                "user": context["user"],
+                                "machine": context["machine"],
+                                "user_profile_assignments": context["assignments"],
+                            },
                         }
                     )
                     generated += 1

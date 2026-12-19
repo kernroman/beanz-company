@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "rule_set_id": "silver_default",
+  "version": 1,
+  "updated_at_utc": "2026-01-01T00:00:00Z",
+  "rules": [
+    {
+      "rule_id": "payload_validation",
+      "type": "validation",
+      "version": 1,
+      "enabled": true,
+      "precedence": 10,
+      "inputs": ["bronze.payload_json"],
+      "outputs": ["silver.shots", "quarantine.quarantine"],
+      "null_policy": "quarantine",
+      "parameters": {"required_fields": ["shot", "telemetry", "ground_truth", "entities"]}
+    },
+    {
+      "rule_id": "normalization",
+      "type": "normalization",
+      "version": 1,
+      "enabled": true,
+      "precedence": 20,
+      "inputs": ["payload.shot", "payload.telemetry"],
+      "outputs": ["silver.shots", "silver.telemetry"],
+      "null_policy": "preserve",
+      "parameters": {"timestamp_format": "iso8601_utc", "shot_date_source": "shot_timestamp_utc", "missing_measurements": "preserve_null"}
+    },
+    {
+      "rule_id": "entity_resolution",
+      "type": "aggregation",
+      "version": 1,
+      "enabled": true,
+      "precedence": 30,
+      "inputs": ["payload.entities"],
+      "outputs": ["silver.households", "silver.users", "silver.machines", "silver.user_profile_assignments"],
+      "null_policy": "quarantine",
+      "parameters": {
+        "strategy": "first_valid_arrival",
+        "identity": {
+          "households": "household_id",
+          "users": "user_id",
+          "machines": "machine_id",
+          "user_profile_assignments": ["user_id", "profile_id", "profile_version"]
+        }
+      }
+    },
+    {
+      "rule_id": "canonical_shot",
+      "type": "canonicalization",
+      "version": 1,
+      "enabled": true,
+      "precedence": 40,
+      "inputs": ["bronze.receipts"],
+      "outputs": ["silver.shots"],
+      "null_policy": "quarantine",
+      "parameters": {"identity": ["run_id", "shot_event_id"], "strategy": "first_valid_arrival"}
+    },
+    {
+      "rule_id": "telemetry_order",
+      "type": "ordering",
+      "version": 1,
+      "enabled": true,
+      "precedence": 50,
+      "inputs": ["payload.telemetry"],
+      "outputs": ["silver.telemetry"],
+      "null_policy": "preserve",
+      "parameters": {"keys": ["elapsed_time_s", "sample_index"]}
+    },
+    {
+      "rule_id": "quality_flags",
+      "type": "quality",
+      "version": 1,
+      "enabled": true,
+      "precedence": 60,
+      "inputs": ["silver.shots", "silver.telemetry"],
+      "outputs": ["silver.shots.quality_flags"],
+      "null_policy": "flag_and_preserve",
+      "parameters": {"missing_weight_threshold": 0.5, "flow_surge_threshold": 4.0, "outlier_flag": "outlier_flow_surge"}
+    },
+    {
+      "rule_id": "shot_analysis",
+      "type": "analysis",
+      "version": 1,
+      "enabled": true,
+      "precedence": 70,
+      "inputs": ["silver.shots"],
+      "outputs": ["silver.findings"],
+      "null_policy": "preserve",
+      "parameters": {
+        "detector": "beanz-transparent-rules",
+        "detector_version": "rules-1.0.0",
+        "ground_truth": false,
+        "channel_flow_surge_ratio": 4.0,
+        "pressure_std_threshold_bar": 2.2,
+        "short_shot_threshold_s": 15.0,
+        "long_shot_threshold_s": 45.0,
+        "minimum_mean_temperature_c": 60.0,
+        "maximum_mean_temperature_c": 100.0,
+        "missing_weight_threshold": 0.5,
+        "sweet_spot_ratio_min": 1.8,
+        "sweet_spot_ratio_max": 2.2
+      }
+    },
+    {
+      "rule_id": "dial_in_sequences",
+      "type": "sequence",
+      "version": 1,
+      "enabled": true,
+      "precedence": 80,
+      "inputs": ["silver.shots"],
+      "outputs": ["silver.dial_in_sequences"],
+      "null_policy": "preserve",
+      "parameters": {"max_gap_hours": 3, "min_shots": 2}
+    }
+  ]
+}

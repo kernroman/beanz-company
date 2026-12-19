@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import csv
 import io
+import json
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,16 @@ def test_empty_catalog_has_no_embedded_fallback(tmp_path: Path, config: dict) ->
     catalog = Catalog(tmp_path, config)
     assert catalog.list_coffees().records == []
     assert catalog.list_profiles().records == []
+
+
+def test_shared_catalog_layout_is_authoritative(catalog_root: Path, config: dict) -> None:
+    assert (catalog_root / "coffee" / "coffees.csv").is_file()
+    assert (catalog_root / "profiles" / "profiles.json").is_file()
+    assert not (catalog_root / "coffee" / "6f1412f4-7c52-4f3d-9f3f-52d9f3f60e01.csv").exists()
+    assert not (catalog_root / "profiles" / "default_fixed_9_bar.json").exists()
+    document = json.loads((catalog_root / "profiles" / "profiles.json").read_text(encoding="utf-8"))
+    assert document["schema_version"] == 1
+    assert len(document["profiles"]) == 2
 
 
 def test_profile_validation_rejects_invalid_structure(config: dict, fixed_profile: dict) -> None:
@@ -68,7 +79,8 @@ def test_profile_edit_preserves_immutable_history(catalog_root: Path, config: di
     with pytest.raises(CatalogError):
         catalog.save_profile(invalid, overwrite=True)
     assert catalog.get_profile("user_profile")["version"] == 2
-    assert not (catalog_root / "profiles" / "versions" / "user_profile_v2.json").exists()
+    document = json.loads((catalog_root / "profiles" / "profiles.json").read_text(encoding="utf-8"))
+    assert [row["version"] for row in document["version_history"] if row["profile_id"] == "user_profile"] == [1]
 
 
 def test_coffee_schema_duplicates_and_malformed_records(catalog_root: Path, config: dict) -> None:
@@ -80,28 +92,43 @@ def test_coffee_schema_duplicates_and_malformed_records(catalog_root: Path, conf
     unsafe["coffee_id"] = "../unsafe"
     with pytest.raises(CatalogError):
         catalog.save_coffee(unsafe)
-    (catalog_root / "coffee" / "broken.csv").write_text("not,the,right,schema\n1,2,3,4\n", encoding="utf-8")
+    path = catalog_root / "coffee" / "coffees.csv"
+    with path.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    broken = {column: "" for column in COFFEE_COLUMNS}
+    broken["coffee_id"] = "broken"
+    rows.append(broken)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=COFFEE_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
     batch = catalog.list_coffees()
     assert len(batch.records) == 2
-    assert len(batch.errors) == 1
+    assert len(batch.errors) >= 1
 
 
 def test_invalid_catalog_values_and_json_shapes_are_rejected(catalog_root: Path, config: dict) -> None:
     catalog = Catalog(catalog_root, config)
     record = dict(catalog.list_coffees().records[0])
     record.update({"coffee_id": "invalid_coffee", "soluble_mass_fraction": "2.0", "photo_filename": ""})
-    output = io.StringIO(newline="")
-    writer = csv.DictWriter(output, fieldnames=COFFEE_COLUMNS)
-    writer.writeheader()
-    writer.writerow(record)
-    (catalog_root / "coffee" / "invalid_coffee.csv").write_text(output.getvalue(), encoding="utf-8")
-    (catalog_root / "profiles" / "broken.json").write_text("[]\n", encoding="utf-8")
+    path = catalog_root / "coffee" / "coffees.csv"
+    with path.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    rows.append(record)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=COFFEE_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+    profile_path = catalog_root / "profiles" / "profiles.json"
+    document = json.loads(profile_path.read_text(encoding="utf-8"))
+    document["profiles"].append([])
+    profile_path.write_text(json.dumps(document), encoding="utf-8")
     coffees = catalog.list_coffees()
     profiles = catalog.list_profiles()
     assert len(coffees.records) == 2
     assert any("soluble_mass_fraction" in error for error in coffees.errors)
     assert len(profiles.records) == 2
-    assert any("expected a JSON object" in error for error in profiles.errors)
+    assert any("expected an object" in error for error in profiles.errors)
 
 
 def test_coffee_photo_decoding_and_atomic_record(catalog_root: Path, config: dict) -> None:
@@ -128,7 +155,10 @@ def test_coffee_photo_decoding_and_atomic_record(catalog_root: Path, config: dic
     assert catalog.get_coffee("new_coffee")["coffee_name"] == "Lot"
     with pytest.raises(CatalogError, match="valid supported image"):
         catalog.save_coffee({**record, "coffee_id": "bad_photo"}, b"not an image", "photo.png")
-    with (catalog_root / "coffee" / "new_coffee.csv").open(encoding="utf-8", newline="") as handle:
+    with (catalog_root / "coffee" / "coffees.csv").open(encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
         assert reader.fieldnames == COFFEE_COLUMNS
-        assert len(list(reader)) == 1
+        rows = list(reader)
+        assert len(rows) == 3
+        assert sum(row["coffee_id"] == "new_coffee" for row in rows) == 1
+    assert not (catalog_root / "coffee" / "new_coffee.csv").exists()

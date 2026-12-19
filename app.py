@@ -6,11 +6,13 @@ from pathlib import Path
 import streamlit as st
 
 from beanz.config import PROJECT_ROOT, load_config
-from beanz.ui.analysis import render_analysis
+from beanz.ui.export import render_export
+from beanz.ui.gold import render_gold
 from beanz.ui.database import render_database
 from beanz.ui.generator import render_generator
+from beanz.ui.silver import render_silver
 
-VIEWS = ["Coffee & Profile Database", "Data Generator", "Analysis"]
+VIEWS = ["Coffee & Profile Database", "Data Generator", "Silver", "Gold", "Export"]
 
 st.set_page_config(page_title="Beanz Espresso Analytics", page_icon="☕", layout="wide")
 data_root = os.environ.get("BEANZ_DATA_ROOT", str(PROJECT_ROOT / "data"))
@@ -26,8 +28,12 @@ try:
         render_database(Path(data_root), config)
     elif view == "Data Generator":
         render_generator(Path(data_root), config)
+    elif view == "Silver":
+        render_silver(Path(data_root), config)
+    elif view == "Gold":
+        render_gold(Path(data_root), config)
     else:
-        render_analysis(Path(data_root), config)
+        render_export(Path(data_root), config)
 except Exception as exc:
     st.error(f"The current action could not be completed: {exc}")
-    st.info("Check the field values and catalog/run status, then try again. No source-code changes are required.")
+    st.info("Check the field values and catalog/rule/run status, then try again. No source-code changes are required.")
