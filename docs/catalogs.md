@@ -16,7 +16,7 @@ Photos remain separate sibling files named `<coffee_id>.<jpg|jpeg|png|webp>`. Up
 
 ## Shared profile JSON
 
-`data/profiles/profiles.json` is the sole authoritative profile catalog. Its root contains `schema_version`, a `profiles` array of current records, and a `version_history` array of immutable prior records. Each profile contains its stable ID, version, name, description, origin, derivation source, UTC timestamps, `machine_model_id: beans_model_t`, 1–6 ordered phases, and shot-level ending conditions.
+`data/profiles/profiles.json` is the sole authoritative profile catalog. Its root contains `schema_version`, a `profiles` array of current records, and a `version_history` array of immutable prior records. Each profile contains its stable ID, version, name, description, origin, derivation source, UTC timestamps, `machine_model_id: beanz_baristamasta_bro`, 1–6 ordered phases, and shot-level ending conditions.
 
 Every phase has a unique safe ID, contiguous sequence, `pressure` or `flow` control mode, 80–100 °C setpoint, applicable start/end targets, and at least one ending condition. Pressure targets and realized physical pressure are limited to **0–10 bar**; values above the hard maximum are rejected. Flow targets are limited to 0–10 mL/s. Conditions support elapsed time, pressure, and beverage weight with `>=`, `<=`, `>`, and `<` operators. Phase durations are positive and at most 120 seconds; shot duration is bounded by the editable safety limit.
 

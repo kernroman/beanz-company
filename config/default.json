@@ -2,8 +2,8 @@
   "schema_version": 1,
   "app_version": "1.1.0",
   "machine": {
-    "model_id": "beans_model_t",
-    "display_name": "Beans Model T",
+    "model_id": "beanz_baristamasta_bro",
+    "display_name": "Beanz BaristaMasta Bro",
     "max_pressure_bar": 10.0,
     "hard_max_pressure_bar": 10.0,
     "max_flow_ml_s": 10.0,

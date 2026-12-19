@@ -105,9 +105,9 @@ def map_figure(rows: list[dict[str, Any]]) -> go.Figure:
     figure = go.Figure(go.Scattergeo(
         lon=[row["longitude"] for row in rows],
         lat=[row["latitude"] for row in rows],
-        text=[f"{row['city']}<br>Shots: {row['shot_count']}<br>Active users: {row['active_users']}<br>Beans Model T instances: {row['beans_model_t_instances']}" for row in rows],
+        text=[f"{row['city']}<br>Shots: {row['shot_count']}<br>Active users: {row['active_users']}<br>Beanz BaristaMasta Bro instances: {row['beanz_baristamasta_bro_instances']}" for row in rows],
         marker={"size": [8 + min(30, row["shot_count"]) for row in rows], "color": FLOW_COLOR, "opacity": 0.65},
-        name="Beans Model T households",
+        name="Beanz BaristaMasta Bro households",
         hovertemplate="%{text}<extra></extra>",
     ))
     figure.update_geos(
@@ -121,5 +121,5 @@ def map_figure(rows: list[dict[str, Any]]) -> go.Figure:
         oceancolor="#FFFFFF",
         bgcolor="#FFFFFF",
     )
-    figure.update_layout(title="Synthetic Austrian activity — Beans Model T", margin={"l": 0, "r": 0, "t": 50, "b": 0})
+    figure.update_layout(title="Synthetic Austrian activity — Beanz BaristaMasta Bro", margin={"l": 0, "r": 0, "t": 50, "b": 0})
     return figure

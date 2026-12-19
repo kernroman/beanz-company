@@ -72,8 +72,7 @@ def build_silver(storage: RunStorage, run_id: str, rules: dict[str, Any] | None 
         counts,
         status,
     )
-    storage.update_run(run_id, counts=counts, silver_status=status, gold_stale=True)
-    return {"metrics": metrics, "manifest": manifest, "finding_count": finding_count, "sequence_count": sequence_count, "status": status}
+    return {"metrics": metrics, "manifest": manifest, "finding_count": finding_count, "sequence_count": sequence_count, "status": status, "counts": counts}
 
 
 def _build_sequences(storage: RunStorage, run_id: str, rules: dict[str, Any], parameters: dict[str, Any]) -> int:

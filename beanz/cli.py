@@ -16,7 +16,7 @@ from beanz.storage import RunStorage
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="beanz", description="Local Beans Model T simulation and analytics")
+    parser = argparse.ArgumentParser(prog="beanz", description="Local Beanz BaristaMasta Bro simulation and analytics")
     parser.add_argument("--data-root", default=str(PROJECT_ROOT / "data"), help="Catalog and run storage directory")
     parser.add_argument("--config", help="Optional JSON configuration override")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -28,9 +28,6 @@ def _parser() -> argparse.ArgumentParser:
     generate = subparsers.add_parser("generate", help="Generate a run from the effective configuration")
     generate.add_argument("--name", required=True)
     generate.set_defaults(handler=_generate)
-    rebuild = subparsers.add_parser("rebuild", help="Idempotently rebuild silver and gold for a run")
-    rebuild.add_argument("--run-id", required=True)
-    rebuild.set_defaults(handler=_rebuild)
     runs = subparsers.add_parser("list-runs", help="List persisted runs")
     runs.set_defaults(handler=_list_runs)
     report = subparsers.add_parser("report", help="Generate a static offline HTML report")
@@ -63,7 +60,7 @@ def _validate(args: argparse.Namespace, config: dict[str, Any]) -> int:
         for error in errors:
             print(f"ERROR: {error}")
         return 1
-    print(f"Valid configuration and rules: {len(coffees.records)} coffees, {len(profiles.records)} profiles, Beans Model T only")
+    print(f"Valid configuration and rules: {len(coffees.records)} coffees, {len(profiles.records)} profiles, Beanz BaristaMasta Bro only")
     return 0
 
 
@@ -84,14 +81,6 @@ def _generate(args: argparse.Namespace, config: dict[str, Any]) -> int:
     run = GenerationService(args.data_root, config).generate(args.name, config, _progress)
     print(json.dumps({"run_id": run["run_id"], "status": run["status"], "counts": run["counts"]}, indent=2))
     return 0 if run["status"] in {"completed", "partial"} else 1
-
-
-def _rebuild(args: argparse.Namespace, config: dict[str, Any]) -> int:
-    storage = RunStorage(args.data_root)
-    run = storage.load_run(args.run_id)
-    rebuilt = GenerationService(args.data_root, run["configuration"]).rebuild(args.run_id)
-    print(json.dumps({"run_id": rebuilt["run_id"], "status": rebuilt["status"], "counts": rebuilt["counts"]}, indent=2))
-    return 0
 
 
 def _list_runs(args: argparse.Namespace, config: dict[str, Any]) -> int:

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "beanz-espresso"
 version = "1.1.0"
-description = "Local synthetic Beans Model T espresso simulation and analytics"
+description = "Local synthetic Beanz BaristaMasta Bro espresso simulation and analytics"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

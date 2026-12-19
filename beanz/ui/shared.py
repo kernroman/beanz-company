@@ -6,6 +6,7 @@ from typing import Any
 import streamlit as st
 
 from beanz.analytics import Analytics, DashboardFilters
+from beanz.processing import layer_state
 from beanz.storage import RunStorage
 from beanz.visualization import shot_figure
 
@@ -37,7 +38,7 @@ def dashboard_filters(storage: RunStorage, analytics: Analytics, prefix: str, in
             city = _select("City", distinct(storage, analytics.run_id, "households", "city", False), f"{prefix}_city")
             household_size = _select("Household size", distinct(storage, analytics.run_id, "households", "household_size", False), f"{prefix}_size")
         with col2:
-            machine_id = _select("Beans Model T instance", distinct(storage, analytics.run_id, "shots", "machine_id"), f"{prefix}_machine")
+            machine_id = _select("Beanz BaristaMasta Bro instance", distinct(storage, analytics.run_id, "shots", "machine_id"), f"{prefix}_machine")
             user_id = _select("Synthetic user", distinct(storage, analytics.run_id, "shots", "user_id"), f"{prefix}_user")
             profile_id = _select("Database profile", distinct(storage, analytics.run_id, "shots", "profile_id"), f"{prefix}_profile")
         with col3:
@@ -68,6 +69,36 @@ def filters_from_mapping(values: dict[str, Any]) -> DashboardFilters:
     return DashboardFilters(**supported)
 
 
+def render_processing_status(storage: RunStorage, run_id: str, layer: str) -> None:
+    state = layer_state(storage, run_id, layer)
+    st.subheader(f"{layer.title()} processing status")
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Current successful layer", state["current_status"])
+    col2.metric("Latest attempt", state["latest_status"])
+    col3.metric("Current processing-run ID", state["current_processing_run_id"] or "None")
+    latest = state["latest_attempt"]
+    if latest:
+        st.json({
+            "processing_run_id": latest["processing_run_id"],
+            "user_comment": latest["user_comment"] or "No comment",
+            "started_at_utc": latest["started_at_utc"],
+            "ended_at_utc": latest["ended_at_utc"],
+            "status": latest["status"],
+            "source_scope": latest["source_scope"],
+            "source_hash": latest["source_hash"],
+            "rule_set_id": latest["rule_set_id"],
+            "rule_set_version": latest["rule_set_version"],
+            "configuration_id": latest["configuration_id"],
+            "configuration_version": latest["configuration_version"],
+            "counts": latest["counts"],
+            "errors": latest["errors"],
+        })
+        if latest["status"] == "failed" and state["current_processing_run_id"]:
+            st.warning("The latest attempt failed. The separately identified current successful output was retained; this failed attempt is not current output.")
+    else:
+        st.info("No explicit processing attempt has been recorded for this run and layer.")
+
+
 def render_shot_detail(storage: RunStorage, analytics: Analytics, filters: DashboardFilters, config: dict[str, Any], prefix: str) -> str | None:
     shots = analytics.filtered_shots(filters, config["limits"]["max_dashboard_rows"])
     if not shots:
@@ -90,7 +121,7 @@ def render_shot_detail(storage: RunStorage, analytics: Analytics, filters: Dashb
     st.json({
         "layer": "silver",
         "timestamp_utc": shot["shot_timestamp_utc"],
-        "machine": "Beans Model T",
+        "machine": "Beanz BaristaMasta Bro",
         "machine_id": shot["machine_id"],
         "user_id": shot["user_id"],
         "household_id": shot["household_id"],

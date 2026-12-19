@@ -71,9 +71,11 @@ def build_gold(storage: RunStorage, run_id: str, configuration: dict[str, Any] |
     errors = store.validate_gold(configuration)
     if errors:
         raise RuleError("; ".join(errors))
+    silver_manifest = latest_manifest(storage, run_id, "silver")
+    if silver_manifest is None:
+        raise RuleError("Silver is unbuilt; activate Process Bronze → Silver before processing Gold")
     for dataset in ("gold_aggregates", "dial_in_summary", "daily_aggregates", "profile_popularity"):
         storage.reset_dataset(run_id, dataset)
-    run = storage.load_run(run_id)
     include_bronze = "bronze" in configuration["source_layers"]
     if configuration.get("filters", {}).get("receipt_id") and not include_bronze:
         raise RuleError("filters.receipt_id: select the optional bronze source or remove the receipt filter")
@@ -148,12 +150,13 @@ def build_gold(storage: RunStorage, run_id: str, configuration: dict[str, Any] |
         sequence_count = _build_dial_in_summary(storage, connection, run_id, configuration)
     finally:
         connection.close()
-    status = "completed" if run.get("counts", {}).get("curated_shots") == run.get("counts", {}).get("expected_transmissions") and run.get("counts", {}).get("quarantined_records", 0) == 0 else "partial"
+    silver_counts = silver_manifest.get("counts", {})
+    status = "completed" if silver_counts.get("curated_shots") == silver_counts.get("expected_transmissions") and silver_counts.get("quarantined_records", 0) == 0 else "partial"
     source_datasets = ["shots", "households", "users", "machines", "findings", "dial_in_sequences"]
     if include_bronze:
         source_datasets.append("receipts")
     counts = {
-        **run.get("counts", {}),
+        **silver_counts,
         "gold_aggregate_rows": aggregate_count,
         "gold_dial_in_sequences": sequence_count,
     }
@@ -166,14 +169,6 @@ def build_gold(storage: RunStorage, run_id: str, configuration: dict[str, Any] |
         ["gold_aggregates", "dial_in_summary", "daily_aggregates", "profile_popularity"],
         counts,
         status,
-    )
-    storage.update_run(
-        run_id,
-        status=status,
-        counts=counts,
-        gold_status=status,
-        gold_stale=False,
-        completed_stages=["configured", "generation", "bronze", "silver", "gold"],
     )
     return {"manifest": manifest, "counts": counts, "aggregate_count": aggregate_count, "sequence_count": sequence_count, "status": status}
 

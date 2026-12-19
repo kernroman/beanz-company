@@ -16,7 +16,7 @@ from beanz.storage import RunStorage
 
 def render_generator(data_root: Path, config: dict[str, Any]) -> None:
     st.title("Data Generator")
-    st.info("Every household receives exactly one Beans Model T (`beans_model_t`). No other model or variant exists.")
+    st.info("Every household receives exactly one Beanz BaristaMasta Bro (`beanz_baristamasta_bro`). No other model or variant exists.")
     catalog = Catalog(data_root, config)
     coffees = catalog.list_coffees()
     profiles = catalog.list_profiles()
@@ -29,7 +29,7 @@ def render_generator(data_root: Path, config: dict[str, Any]) -> None:
         run_name = st.text_input("Run name", value="Beanz synthetic month")
         col1, col2, col3 = st.columns(3)
         with col1:
-            households = st.number_input("Households / Beans Model T instances", min_value=config["limits"]["min_households"], max_value=config["limits"]["max_households"], value=simulation["households"], step=1)
+            households = st.number_input("Households / Beanz BaristaMasta Bro instances", min_value=config["limits"]["min_households"], max_value=config["limits"]["max_households"], value=simulation["households"], step=1)
             min_people = st.number_input("Minimum people per household", min_value=config["limits"]["min_people"], max_value=config["limits"]["max_people"], value=simulation["min_people"], step=1)
             max_people = st.number_input("Maximum people per household", min_value=config["limits"]["min_people"], max_value=config["limits"]["max_people"], value=simulation["max_people"], step=1)
         with col2:
@@ -86,7 +86,7 @@ def render_generator(data_root: Path, config: dict[str, Any]) -> None:
                     status.caption(message)
                 run = service.generate(run_name, run_config, update)
                 st.session_state["last_run_id"] = run["run_id"]
-                st.success(f"Run {run['status']}: {run['counts']['curated_shots']} curated shots from {run['counts']['generated_shots']} generated shots")
+                st.success(f"Bronze {run['status']}: {run['counts']['generated_shots']} generated shots, {run['counts']['received_unique_shots']} received unique shots, {run['counts']['missing_transmissions']} missing transmissions. Silver and Gold remain unbuilt until their explicit processing actions.")
                 st.rerun()
         except (ConfigError, ValueError, json.JSONDecodeError) as exc:
             st.error(str(exc))
@@ -105,7 +105,7 @@ def _run_management(data_root: Path) -> None:
         "name": run["name"],
         "status": run["status"],
         "generated": run.get("counts", {}).get("generated_shots"),
-        "curated": run.get("counts", {}).get("curated_shots"),
+        "curated": run.get("counts", {}).get("curated_shots") if run.get("counts", {}).get("curated_shots") is not None else "Unbuilt",
         "duplicates": run.get("counts", {}).get("duplicates"),
         "missing": run.get("counts", {}).get("missing_transmissions"),
         "created_utc": run.get("created_at_utc"),
@@ -113,11 +113,7 @@ def _run_management(data_root: Path) -> None:
     selected_id = st.selectbox("Run to inspect or manage", [run["run_id"] for run in runs], format_func=lambda identifier: next(f"{run['name']} — {run['status']}" for run in runs if run["run_id"] == identifier))
     selected = storage.load_run(selected_id)
     st.json({"status": selected["status"], "counts": selected.get("counts"), "completed_stages": selected.get("completed_stages"), "errors": selected.get("errors")})
-    if st.button("Rebuild silver and gold idempotently", disabled=selected["status"] not in {"completed", "partial", "failed"}):
-        service = GenerationService(str(data_root), selected["configuration"])
-        rebuilt = service.rebuild(selected_id)
-        st.success(f"Rebuilt run as {rebuilt['status']}")
-        st.rerun()
+    st.info("This run writes Bronze only. Use the explicit Process Bronze → Silver and Process Silver → Gold buttons in their own views; no downstream layer changes here.")
     st.warning("Deletion is permanent and cascades to metadata, receipts, shots, telemetry, diagnostics, findings, and every other run child file.")
     confirmed = st.checkbox(f"Confirm permanent deletion of {selected['name']} ({selected_id})")
     if st.button("Delete selected run", disabled=not confirmed, type="secondary"):

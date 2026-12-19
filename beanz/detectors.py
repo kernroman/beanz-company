@@ -85,7 +85,7 @@ class TransparentRuleDetector(Detector):
                 "medium",
                 0.5 + (surge - self.config["channel_flow_surge_ratio"]) / 20,
                 {"flow_surge_ratio": surge, "max_flow_ml_s": maximum_flow, "rule": "flow surge with elevated realized flow"},
-                "Inspect puck preparation and the Beans Model T flow path; compare with a matched normal shot.",
+                "Inspect puck preparation and the Beanz BaristaMasta Bro flow path; compare with a matched normal shot.",
             ))
         pressure_std = shot.get("pressure_std_bar")
         if pressure_std is not None and pressure_std > self.config["pressure_std_threshold_bar"]:
@@ -96,7 +96,7 @@ class TransparentRuleDetector(Detector):
                 "medium",
                 pressure_std / (2 * self.config["pressure_std_threshold_bar"]),
                 {"pressure_std_bar": pressure_std, "threshold_bar": self.config["pressure_std_threshold_bar"]},
-                "Check pump behavior and pressure-sensor stability on this Beans Model T instance.",
+                "Check pump behavior and pressure-sensor stability on this Beanz BaristaMasta Bro instance.",
             ))
         missing = shot.get("missing_weight_fraction")
         if missing is not None and missing >= self.config["missing_weight_threshold"]:

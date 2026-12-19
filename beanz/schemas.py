@@ -53,6 +53,13 @@ SCHEMAS = {
         ("temperature_target_c", pa.float64()), ("pressure_bar", pa.float64()), ("flow_ml_s", pa.float64()),
         ("temperature_c", pa.float64()), ("beverage_weight_g", pa.float64()), ("quality_flags", pa.string()),
     ]),
+    "generated_shots": _schema([
+        ("run_id", pa.string()), ("shot_event_id", pa.string()), ("shot_id", pa.string()),
+        ("shot_timestamp_utc", pa.string()), ("shot_date", pa.string()), ("household_id", pa.string()),
+        ("user_id", pa.string()), ("machine_id", pa.string()), ("machine_model_id", pa.string()),
+        ("profile_id", pa.string()), ("profile_version", pa.int64()), ("coffee_id", pa.string()),
+        ("transmission_status", pa.string()), ("payload_sha256", pa.string()),
+    ]),
     "receipts": _schema([
         ("receipt_id", pa.string()), ("run_id", pa.string()), ("shot_event_id", pa.string()),
         ("batch_id", pa.string()), ("arrival_sequence", pa.int64()), ("received_at_utc", pa.string()),
@@ -140,6 +147,7 @@ DATASET_LAYERS = {
     "user_profile_assignments": "silver",
     "shots": "silver",
     "telemetry": "silver",
+    "generated_shots": "bronze",
     "receipts": "bronze",
     "quarantine": "quarantine",
     "ground_truth": "diagnostics",

@@ -16,6 +16,7 @@ class TransmissionBatch:
     receipts: list[dict[str, Any]]
     expected_transmissions: int
     missing_transmissions: int
+    missing_shot_ids: list[str]
 
 
 class TransmissionSimulator:
@@ -28,6 +29,7 @@ class TransmissionSimulator:
         candidates: list[tuple[Any, int, int, str, str]] = []
         expected = 0
         missing = 0
+        missing_shot_ids: list[str] = []
         for payload in payloads:
             shot = payload["shot"]
             shot_id = shot["shot_event_id"]
@@ -35,6 +37,7 @@ class TransmissionSimulator:
             faults = set(payload.get("ground_truth", {}).get("faults", []))
             if "transmission_failure" in faults or rng.random() < self.settings["missing_probability"]:
                 missing += 1
+                missing_shot_ids.append(shot_id)
                 continue
             expected += 1
             retry_numbers = [0]
@@ -71,7 +74,7 @@ class TransmissionSimulator:
                     "schema_version": SCHEMA_VERSION,
                 }
             )
-        return TransmissionBatch(receipts, expected, missing)
+        return TransmissionBatch(receipts, expected, missing, missing_shot_ids)
 
     def _malformed(self, payload: dict[str, Any], copy_index: int) -> Any:
         if copy_index % 3 == 0:

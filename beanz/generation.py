@@ -9,10 +9,11 @@ from typing import Any, Callable
 from beanz import MACHINE_MODEL_ID, MACHINE_MODEL_NAME, SCHEMA_VERSION, __version__
 from beanz.catalog import Catalog
 from beanz.config import ConfigError, effective_physics, validate_simulation
+from beanz.manifests import document_hash
 from beanz.physics import ShotInputs, simulate_shot
 from beanz.storage import RunStorage
 from beanz.transmission import TransmissionSimulator
-from beanz.util import deterministic_id, new_id, parse_utc, stable_seed, utc_now
+from beanz.util import chunks, deterministic_id, new_id, parse_utc, stable_seed, utc_now
 
 ProgressCallback = Callable[[str, int, int | None, str], None]
 
@@ -46,6 +47,40 @@ def _poisson(rng: random.Random, mean: float) -> int:
 
 def _iso(datetime_value: datetime) -> str:
     return datetime_value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def build_shot_inputs(rng: random.Random, config: dict[str, Any], coffee: dict[str, Any], profile: dict[str, Any]) -> ShotInputs:
+    simulation = config["simulation"]
+    variation = config["input_variation"]
+    physics = config["physics"]
+    dose = simulation["dose_g"] * (1 + rng.uniform(-variation["dose_fraction"], variation["dose_fraction"]))
+    density = float(coffee.get("coffee_bulk_density_g_ml") or physics["default_coffee_bulk_density_g_ml"])
+    maximum_dose = simulation["basket_volume_ml"] * density * 0.98
+    dose = min(dose, maximum_dose)
+    target = simulation["target_beverage_g"]
+    for condition in profile["shot_end_conditions"]:
+        if condition["type"] == "beverage_weight" and condition["operator"] == ">=":
+            target = float(condition["value"])
+            break
+    target *= 1 + rng.uniform(-variation["target_beverage_fraction"], variation["target_beverage_fraction"])
+    return ShotInputs(
+        coffee_id=coffee["coffee_id"],
+        coffee_name=coffee["coffee_name"],
+        roast_degree=coffee["roast_degree"],
+        roast_scale=coffee["roast_scale"],
+        origin=coffee["origin"],
+        coffee_age_days=simulation["coffee_age_days"],
+        dose_g=dose,
+        grind_size_um=simulation["grind_size_um"] * (1 + rng.uniform(-variation["grind_fraction"], variation["grind_fraction"])),
+        tamp_pressure_n=simulation["tamp_pressure_n"] * (1 + rng.uniform(-variation["tamp_pressure_fraction"], variation["tamp_pressure_fraction"])),
+        tamp_quality=max(0.05, min(1.0, simulation["tamp_quality"] + rng.uniform(-variation["tamp_quality_absolute"], variation["tamp_quality_absolute"]))),
+        puck_bed_porosity=max(0.05, min(0.7, simulation["puck_bed_porosity"] + rng.uniform(-variation["porosity_absolute"], variation["porosity_absolute"]))),
+        basket_volume_ml=simulation["basket_volume_ml"],
+        coffee_bulk_density_g_ml=density,
+        soluble_mass_fraction=float(coffee.get("soluble_mass_fraction") or physics["default_soluble_mass_fraction"]),
+        target_beverage_g=target,
+        water_availability_ml=simulation["water_availability_ml"],
+    )
 
 
 class GenerationService:
@@ -99,11 +134,17 @@ class GenerationService:
                 "expected_transmissions": 0,
                 "received_unique_shots": 0,
                 "duplicates": 0,
+                "receipt_count": 0,
                 "missing_transmissions": 0,
-                "quarantined_records": 0,
-                "curated_shots": 0,
-                "transmission_completeness": 0.0,
+                "quarantined_records": None,
+                "curated_shots": None,
+                "transmission_completeness": None,
             },
+            "layers": {
+                "silver": {"current_status": "unbuilt", "last_attempt_status": "unbuilt", "current_processing_run_id": None, "last_processing_run_id": None},
+                "gold": {"current_status": "unbuilt", "last_attempt_status": "unbuilt", "current_processing_run_id": None, "last_processing_run_id": None},
+            },
+            "builds": {},
             "completed_stages": ["configured"],
             "errors": [],
         }
@@ -111,47 +152,21 @@ class GenerationService:
         try:
             self.storage.update_run(run_id, status="running", started_at_utc=utc_now(), completed_stages=["configured", "running"])
             if progress:
-                progress("fleet", 0, None, "Generating synthetic Austrian households and Beans Model T instances")
+                progress("fleet", 0, None, "Generating synthetic Austrian households and Beanz BaristaMasta Bro instances")
             fleet = self._generate_fleet(run_config, profile_snapshots, coffee_snapshots)
             counts = self._generate_shots(run_id, run_config, fleet, progress)
+            self.storage.update_run(
+                run_id,
+                status="completed",
+                counts=counts,
+                completed_at_utc=utc_now(),
+                completed_stages=["configured", "generation", "bronze"],
+            )
             if progress:
-                progress("curation", counts["generated_shots"], counts["generated_shots"], "Building silver from bronze through versioned rules")
-            from beanz.silver import build_silver
-
-            silver_result = build_silver(self.storage, run_id)
-            metrics = silver_result["metrics"]
-            if progress:
-                progress("analytics", metrics["curated_shots"], metrics["curated_shots"], "Building configurable gold aggregates from declared source layers")
-            from beanz.gold import build_gold
-
-            gold_result = build_gold(self.storage, run_id)
-            metrics = gold_result["counts"]
-            status = gold_result["status"]
-            self.storage.update_run(run_id, completed_at_utc=utc_now())
-            if progress:
-                progress("completed", metrics["curated_shots"], metrics["generated_shots"], f"Run {status}: {metrics['curated_shots']} curated shots")
+                progress("completed", counts["generated_shots"], counts["generated_shots"], f"Bronze generation completed: {counts['generated_shots']} shots; Silver and Gold remain unbuilt")
             return self.storage.load_run(run_id)
         except Exception as exc:
             self.storage.update_run(run_id, status="failed", completed_at_utc=utc_now(), errors=[str(exc)])
-            raise
-
-    def rebuild(self, run_id: str) -> dict[str, Any]:
-        run = self.storage.load_run(run_id)
-        config = run["configuration"]
-        self.storage.update_run(run_id, status="running", errors=[])
-        try:
-            from beanz.manifests import latest_manifest
-            from beanz.silver import build_silver
-            from beanz.gold import build_gold
-
-            silver_manifest = latest_manifest(self.storage, run_id, "silver")
-            gold_manifest = latest_manifest(self.storage, run_id, "gold")
-            build_silver(self.storage, run_id, silver_manifest["configuration"] if silver_manifest else None)
-            build_gold(self.storage, run_id, gold_manifest["configuration"] if gold_manifest else None)
-            self.storage.update_run(run_id, completed_at_utc=utc_now())
-            return self.storage.load_run(run_id)
-        except Exception as exc:
-            self.storage.update_run(run_id, status="failed", errors=[str(exc)])
             raise
 
     def _generate_fleet(
@@ -276,23 +291,37 @@ class GenerationService:
         generated = 0
         expected = 0
         missing = 0
+        receipt_total = 0
+        received_ids: set[str] = set()
+        registry_by_id: dict[str, dict[str, Any]] = {}
 
         def flush() -> None:
-            nonlocal payloads, batch_index, arrival_sequence, expected, missing
+            nonlocal payloads, batch_index, arrival_sequence, expected, missing, receipt_total
             if not payloads:
                 return
             result = transmission.process_batch(run_id, payloads, batch_index, arrival_sequence)
             self.storage.append_batch(run_id, "receipts", result.receipts)
             arrival_sequence += len(result.receipts)
+            receipt_total += len(result.receipts)
+            received_ids.update(receipt["shot_event_id"] for receipt in result.receipts)
             expected += result.expected_transmissions
             missing += result.missing_transmissions
+            missing_ids = set(result.missing_shot_ids)
+            for payload in payloads:
+                shot_id = payload["shot"]["shot_event_id"]
+                registry_by_id[shot_id]["transmission_status"] = "missing" if shot_id in missing_ids else "received"
+            current_counts = self.storage.load_run(run_id)["counts"]
+            current_counts.update({
+                "generated_shots": generated,
+                "expected_transmissions": expected,
+                "missing_transmissions": missing,
+                "receipt_count": receipt_total,
+                "received_unique_shots": len(received_ids),
+                "duplicates": receipt_total - len(received_ids),
+            })
             self.storage.update_run(
                 run_id,
-                counts={
-                    "generated_shots": generated,
-                    "expected_transmissions": expected,
-                    "missing_transmissions": missing,
-                },
+                counts=current_counts,
                 completed_stages=["configured", "generation", "bronze"],
             )
             if progress:
@@ -364,25 +393,44 @@ class GenerationService:
                         sample = dict(row)
                         sample["timestamp_utc"] = _iso(parse_utc(shot["shot_timestamp_utc"]) + timedelta(seconds=row["elapsed_time_s"]))
                         telemetry.append(sample)
-                    payloads.append(
-                        {
-                            "schema_version": SCHEMA_VERSION,
-                            "shot": shot,
-                            "telemetry": telemetry,
-                            "ground_truth": result.ground_truth,
-                            "entities": {
-                                "household": context["household"],
-                                "user": context["user"],
-                                "machine": context["machine"],
-                                "user_profile_assignments": context["assignments"],
-                            },
-                        }
-                    )
+                    payload = {
+                        "schema_version": SCHEMA_VERSION,
+                        "shot": shot,
+                        "telemetry": telemetry,
+                        "ground_truth": result.ground_truth,
+                        "entities": {
+                            "household": context["household"],
+                            "user": context["user"],
+                            "machine": context["machine"],
+                            "user_profile_assignments": context["assignments"],
+                        },
+                    }
+                    payloads.append(payload)
+                    registry_by_id[shot_id] = {
+                        "schema_version": SCHEMA_VERSION,
+                        "run_id": run_id,
+                        "shot_event_id": shot_id,
+                        "shot_id": shot_id,
+                        "shot_timestamp_utc": shot["shot_timestamp_utc"],
+                        "shot_date": shot["shot_date"],
+                        "household_id": context["household"]["household_id"],
+                        "user_id": context["user"]["user_id"],
+                        "machine_id": context["machine"]["machine_id"],
+                        "machine_model_id": MACHINE_MODEL_ID,
+                        "profile_id": assignment["profile_id"],
+                        "profile_version": assignment["profile_version"],
+                        "coffee_id": coffee["coffee_id"],
+                        "transmission_status": "pending",
+                        "payload_sha256": document_hash(payload),
+                    }
                     generated += 1
                     if len(payloads) >= simulation["batch_size"]:
                         flush()
         flush()
-        return {"generated_shots": generated, "expected_transmissions": expected, "missing_transmissions": missing}
+        for batch in chunks(list(registry_by_id.values()), 5000):
+            self.storage.append_batch(run_id, "generated_shots", batch)
+        final_counts = self.storage.load_run(run_id)["counts"]
+        return final_counts
 
     def _choose_assignment(self, rng: random.Random, assignments: list[dict[str, Any]], user: dict[str, Any]) -> dict[str, Any]:
         weights = []
@@ -409,34 +457,4 @@ class GenerationService:
         )
 
     def _shot_inputs(self, rng: random.Random, config: dict[str, Any], coffee: dict[str, Any], profile: dict[str, Any]) -> ShotInputs:
-        simulation = config["simulation"]
-        variation = config["input_variation"]
-        physics = config["physics"]
-        dose = simulation["dose_g"] * (1 + rng.uniform(-variation["dose_fraction"], variation["dose_fraction"]))
-        density = float(coffee.get("coffee_bulk_density_g_ml") or physics["default_coffee_bulk_density_g_ml"])
-        maximum_dose = simulation["basket_volume_ml"] * density * 0.98
-        dose = min(dose, maximum_dose)
-        target = simulation["target_beverage_g"]
-        for condition in profile["shot_end_conditions"]:
-            if condition["type"] == "beverage_weight" and condition["operator"] == ">=":
-                target = float(condition["value"])
-                break
-        target *= 1 + rng.uniform(-variation["target_beverage_fraction"], variation["target_beverage_fraction"])
-        return ShotInputs(
-            coffee_id=coffee["coffee_id"],
-            coffee_name=coffee["coffee_name"],
-            roast_degree=coffee["roast_degree"],
-            roast_scale=coffee["roast_scale"],
-            origin=coffee["origin"],
-            coffee_age_days=simulation["coffee_age_days"],
-            dose_g=dose,
-            grind_size_um=simulation["grind_size_um"] * (1 + rng.uniform(-variation["grind_fraction"], variation["grind_fraction"])),
-            tamp_pressure_n=simulation["tamp_pressure_n"] * (1 + rng.uniform(-variation["tamp_pressure_fraction"], variation["tamp_pressure_fraction"])),
-            tamp_quality=max(0.05, min(1.0, simulation["tamp_quality"] + rng.uniform(-variation["tamp_quality_absolute"], variation["tamp_quality_absolute"]))),
-            puck_bed_porosity=max(0.05, min(0.7, simulation["puck_bed_porosity"] + rng.uniform(-variation["porosity_absolute"], variation["porosity_absolute"]))),
-            basket_volume_ml=simulation["basket_volume_ml"],
-            coffee_bulk_density_g_ml=density,
-            soluble_mass_fraction=float(coffee.get("soluble_mass_fraction") or physics["default_soluble_mass_fraction"]),
-            target_beverage_g=target,
-            water_availability_ml=simulation["water_availability_ml"],
-        )
+        return build_shot_inputs(rng, config, coffee, profile)

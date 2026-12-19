@@ -9,12 +9,13 @@ from typing import Any
 import streamlit as st
 
 from beanz.analytics import Analytics
-from beanz.gold import build_gold, contributing_filters, gold_kpis, gold_rows
+from beanz.gold import contributing_filters, gold_kpis, gold_rows
 from beanz.manifests import latest_manifest
+from beanz.processing import layer_state, process_layer
 from beanz.reports import generate_html_report
 from beanz.rules import RuleError, RuleStore
 from beanz.storage import RunStorage
-from beanz.ui.shared import dashboard_filters, filters_from_mapping, render_shot_detail
+from beanz.ui.shared import dashboard_filters, filters_from_mapping, render_processing_status, render_shot_detail
 from beanz.visualization import comparison_figure, map_figure, trend_figure
 
 SECTIONS = ["Build & rules", "Dashboard", "Shots & findings", "Dial-in & report"]
@@ -39,19 +40,24 @@ def render_gold(data_root: Path, config: dict[str, Any]) -> None:
     st.title("Gold")
     st.caption("Build and explore versioned business aggregates from Silver and explicitly selected optional Bronze inputs")
     storage = RunStorage(data_root)
-    runs = [run for run in storage.list_runs() if run.get("counts", {}).get("curated_shots", 0) > 0]
+    runs = [run for run in storage.list_runs() if run.get("counts", {}).get("generated_shots", 0) > 0]
     if not runs:
-        st.info("No curated run is available. Build Silver from a persisted bronze run first.")
+        st.info("No persisted run is available. Generate Bronze in Data Generator first.")
         return
     run_id = st.selectbox("Gold run scope", [run["run_id"] for run in runs], format_func=lambda identifier: next(f"{run['name']} — {run['status']}" for run in runs if run["run_id"] == identifier), key="gold_run")
     run = storage.load_run(run_id)
-    manifest = latest_manifest(storage, run_id, "gold")
+    state = layer_state(storage, run_id, "gold")
+    manifest = state["current_manifest"]
+    silver_state = layer_state(storage, run_id, "silver")
+    if silver_state["current_status"] == "unbuilt":
+        st.warning("Silver is unbuilt. Gold processing can be attempted, but it will fail until Silver has a current successful build.")
     if manifest:
-        st.caption(f"Gold build {manifest['build_id']} · {manifest['status']} · configuration v{manifest['configuration']['version']} · sources {', '.join(manifest['configuration']['source_layers'])}")
-    elif run.get("gold_stale"):
-        st.warning("Silver changed and Gold is stale. Build Gold with an explicit source configuration.")
+        st.caption(f"Current successful Gold build {manifest['build_id']} · {manifest['status']} · configuration v{manifest['configuration']['version']} · sources {', '.join(manifest['configuration']['source_layers'])}")
     else:
-        st.warning("Gold has not been built for this run")
+        st.warning("Gold is unbuilt for this run")
+    if run.get("gold_stale") and manifest:
+        st.warning("Silver changed after this Gold build; the current Gold output is stale until explicitly processed again.")
+    render_processing_status(storage, run_id, "gold")
     section = st.radio("Gold workflow", SECTIONS, horizontal=True, key="gold_section")
     if section == "Build & rules":
         _build(storage, run_id)
@@ -77,11 +83,10 @@ def _build(storage: RunStorage, run_id: str) -> None:
     with st.expander("Current persisted configuration and latest manifest"):
         st.json(current)
         st.json(latest_manifest(storage, run_id, "gold"))
-    col1, col2, col3 = st.columns(3)
+    col1, col2 = st.columns(2)
     validate = col1.button("Validate configuration")
     save = col2.button("Save as new version")
-    build = col3.button("Save new version & build", type="primary")
-    if validate or save or build:
+    if validate or save:
         try:
             candidate = copy.deepcopy(current)
             candidate.update({
@@ -99,21 +104,23 @@ def _build(storage: RunStorage, run_id: str) -> None:
                 raise RuleError("Receipt filters require explicit bronze source selection")
             if validate:
                 st.success("Gold configuration is valid")
-            if save or build:
+            if save:
                 saved = store.save("gold", candidate)
-                if build:
-                    result = build_gold(storage, run_id, saved)
-                    st.success(f"Gold {result['status']} · build {result['manifest']['build_id']} · {result['aggregate_count']} aggregate rows")
-                    st.json(result["manifest"])
-                else:
-                    st.success(f"Saved Gold configuration version {saved['version']}")
+                st.success(f"Saved Gold configuration version {saved['version']}; no layer was processed")
                 st.rerun()
         except (RuleError, ValueError, json.JSONDecodeError) as exc:
             st.error(str(exc))
-    if st.button("Build with persisted configuration"):
-        result = build_gold(storage, run_id)
-        st.success(f"Gold {result['status']} · build {result['manifest']['build_id']}")
-        st.rerun()
+    st.divider()
+    st.subheader("Explicit Silver → Gold processing")
+    comment = st.text_input("Optional comment for this processing attempt", key=f"gold_comment_{run_id}")
+    st.caption("Uses the active persisted Gold configuration and current successful Silver build. Unsaved widget changes, configuration saves, Silver processing, run selection, and page loads do not process Gold.")
+    if st.button("Process Silver → Gold", type="primary", key=f"process_gold_{run_id}"):
+        attempt = process_layer(storage, run_id, "gold", comment)
+        if attempt["status"] == "failed":
+            st.error(f"Gold processing failed; previous current successful output was retained. Errors: {attempt['errors']}")
+        else:
+            st.success(f"Gold {attempt['status']} · processing run {attempt['processing_run_id']} · build {attempt['output_build_id']} · {attempt['counts'].get('gold_aggregate_rows')} aggregate rows")
+        st.json(attempt)
 
 
 def _dashboard(storage: RunStorage, run_id: str, config: dict[str, Any]) -> None:
@@ -133,7 +140,7 @@ def _dashboard(storage: RunStorage, run_id: str, config: dict[str, Any]) -> None
     columns = st.columns(4)
     columns[0].metric("Curated shots", kpis["shot_count"])
     columns[1].metric("Active users", kpis["active_users"])
-    columns[2].metric("Beans Model T instances", kpis["active_machines"])
+    columns[2].metric("Beanz BaristaMasta Bro instances", kpis["active_machines"])
     columns[3].metric("Shots / active user", f"{kpis['shots_per_active_user']:.2f}")
     columns = st.columns(4)
     columns[0].metric("Beverage mass (g)", f"{kpis['beverage_mass_g']:.1f}")
@@ -168,7 +175,7 @@ def _dashboard(storage: RunStorage, run_id: str, config: dict[str, Any]) -> None
     household_rows = [row for row in rows if row["grain"] == "household"]
     if household_rows:
         st.subheader("Offline synthetic Austria map")
-        map_rows = [{**row, "beans_model_t_instances": row["active_machines"]} for row in household_rows]
+        map_rows = [{**row, "beanz_baristamasta_bro_instances": row["active_machines"]} for row in household_rows]
         st.plotly_chart(map_figure(map_rows), use_container_width=True)
         household = st.selectbox("Map household drill-down", [row["household_id"] for row in household_rows])
         row = next(row for row in household_rows if row["household_id"] == household)

@@ -283,9 +283,4 @@ def curate_run(storage: RunStorage, run_id: str, batch_rows: int = 5000, rules: 
     })
     expected = metrics.get("expected_transmissions", 0)
     metrics["transmission_completeness"] = len(seen_valid) / expected if expected else 1.0
-    changes: dict[str, Any] = {"counts": metrics, "completed_stages": ["configured", "generation", "bronze", "silver"]}
-    if rules is not None:
-        changes["silver_rule_set_id"] = rules["rule_set_id"]
-        changes["silver_rule_set_version"] = rules["version"]
-    storage.update_run(run_id, **changes)
     return metrics

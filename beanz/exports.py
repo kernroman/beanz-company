@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Iterator
 
 from beanz.analytics import Analytics, DashboardFilters
+from beanz.processing import layer_state
 from beanz.schemas import DATASET_LAYERS, SCHEMAS
 from beanz.storage import RunStorage
 
@@ -20,6 +21,23 @@ MEASURES = {
     "shot_duration": "shot_duration_s",
 }
 ADDITIVE_MEASURES = {"beverage_weight", "shot_duration"}
+
+
+def ensure_layer_available(storage: RunStorage, run_id: str, layer: str) -> None:
+    if layer == "bronze":
+        available = bool(storage.dataset_files(run_id, "receipts") or storage.dataset_files(run_id, "generated_shots"))
+        if not available:
+            raise ValueError(f"Bronze is unavailable/missing for run {run_id}")
+        return
+    if layer not in {"silver", "gold"}:
+        raise ValueError(f"Unsupported export layer {layer}")
+    state = layer_state(storage, run_id, layer)
+    if not state["output_available"] and state["current_manifest"] is None:
+        latest = state["latest_attempt"]
+        detail = f"; latest attempt {latest['processing_run_id']} is {latest['status']}" if latest else ""
+        raise ValueError(f"{layer.title()} is unavailable/unbuilt for run {run_id}{detail}")
+
+
 TIME_SERIES_COLUMNS = [
     "layer",
     "run_id",
@@ -98,6 +116,7 @@ def combine_csv(documents: Iterable[str]) -> str:
 def _selected_shots(storage: RunStorage, run_ids: list[str], filters: dict[str, DashboardFilters], maximum_rows: int) -> dict[str, list[dict[str, Any]]]:
     selected: dict[str, list[dict[str, Any]]] = {}
     for run_id in run_ids:
+        ensure_layer_available(storage, run_id, "silver")
         analytics = Analytics(storage, run_id)
         rows = analytics.filtered_shots(filters.get(run_id, DashboardFilters()), maximum_rows + 1)
         if len(rows) > maximum_rows:
@@ -244,6 +263,7 @@ def _bronze_matches(receipt: dict[str, Any], payload: dict[str, Any], filters: D
 
 
 def _iter_bronze(storage: RunStorage, run_id: str, filters: DashboardFilters) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
+    ensure_layer_available(storage, run_id, "bronze")
     issue_shots = _issue_shot_ids(storage, run_id, filters.issue_type)
     for batch in storage.iter_dataset(run_id, "receipts"):
         for receipt in sorted(batch, key=lambda row: row["arrival_sequence"]):
@@ -407,6 +427,7 @@ def export_table_csv(
     filters = filters or DashboardFilters()
     if dataset not in SCHEMAS or DATASET_LAYERS[dataset] != layer:
         raise ValueError(f"Dataset {dataset} is not available in layer {layer}")
+    ensure_layer_available(storage, run_id, layer)
     _validate_table_filters(dataset, filters)
     columns = ["layer"] + list(SCHEMAS[dataset].names)
     rows: list[dict[str, Any]] = []
@@ -435,6 +456,9 @@ def export_table_csv(
 
 def count_table_rows(storage: RunStorage, run_id: str, dataset: str, filters: DashboardFilters | None = None, grain: str | None = None, maximum_rows: int = 100000) -> int:
     filters = filters or DashboardFilters()
+    if dataset not in SCHEMAS:
+        raise ValueError(f"Unknown dataset {dataset}")
+    ensure_layer_available(storage, run_id, DATASET_LAYERS[dataset])
     _validate_table_filters(dataset, filters)
     count = 0
     for batch in storage.iter_dataset(run_id, dataset):

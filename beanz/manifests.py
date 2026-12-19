@@ -64,11 +64,7 @@ def create_manifest(
     build_id = deterministic_id("beanz-build-v1", run_id, layer, input_hash)
     path = storage.run_dir(run_id) / "manifests" / layer / f"{build_id}.json"
     if path.exists():
-        manifest = read_json(path)
-        builds = dict(storage.load_run(run_id).get("builds", {}))
-        builds[layer] = build_id
-        storage.update_run(run_id, builds=builds)
-        return manifest
+        return read_json(path)
     manifest = {
         "implementation_version": __version__,
         "build_id": build_id,
@@ -86,9 +82,6 @@ def create_manifest(
         "counts": counts,
     }
     atomic_write_json(path, manifest)
-    builds = dict(storage.load_run(run_id).get("builds", {}))
-    builds[layer] = build_id
-    storage.update_run(run_id, builds=builds)
     return manifest
 
 
@@ -99,8 +92,4 @@ def latest_manifest(storage: RunStorage, run_id: str, layer: str) -> dict[str, A
         path = storage.run_dir(run_id) / "manifests" / layer / f"{build_id}.json"
         if path.exists():
             return read_json(path)
-    directory = storage.run_dir(run_id) / "manifests" / layer
-    if not directory.exists():
-        return None
-    paths = sorted(directory.glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
-    return read_json(paths[0]) if paths else None
+    return None

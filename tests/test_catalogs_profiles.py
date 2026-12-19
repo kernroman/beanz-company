@@ -21,7 +21,7 @@ def test_starter_catalogs_are_filesystem_records(catalog_root: Path, config: dic
     assert not profiles.errors
     assert len(coffees.records) == 2
     assert {row["profile_id"] for row in profiles.records} == {"default_fixed_9_bar", "default_flow_decline"}
-    assert all(row["machine_model_id"] == "beans_model_t" for row in profiles.records)
+    assert all(row["machine_model_id"] == "beanz_baristamasta_bro" for row in profiles.records)
 
 
 def test_empty_catalog_has_no_embedded_fallback(tmp_path: Path, config: dict) -> None:

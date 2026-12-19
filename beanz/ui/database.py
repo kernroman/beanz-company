@@ -118,7 +118,7 @@ def _profile_view(catalog: Catalog, config: dict[str, Any], records: list[dict[s
                 "name": row["name"],
                 "origin": row["origin"],
                 "phases": len(row["phases"]),
-                "machine": "Beans Model T",
+                "machine": "Beanz BaristaMasta Bro",
                 "updated_utc": row["updated_at_utc"],
             }
             for row in records

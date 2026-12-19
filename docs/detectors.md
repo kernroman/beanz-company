@@ -6,7 +6,7 @@
 
 Silver rules declare rule ID, type, rule version, enablement, precedence, inputs, outputs, null/invalid treatment, parameters, and optional effective timestamps. Required enabled rules cover payload validation, normalization, entity resolution, canonical shot identity, and telemetry ordering. Optional quality, shot-analysis, and dial-in rules can be disabled explicitly. Canonical identity remains `(run_id, shot_event_id)` with first-valid-arrival deduplication, and `elapsed_time_s` remains the first telemetry ordering key. Ordinary analysis rules must set `ground_truth` to `false`.
 
-The Silver view validates edits, previews their validation/deduplication/entity/finding effects on a bounded receipt sample without writing, saves new versions, and builds only from the persisted active document.
+The Silver view validates edits, previews their validation/deduplication/entity/finding effects on a bounded receipt sample without writing, and saves new versions without processing data. Only the separate **Process Bronze → Silver** button builds from the persisted active document, with an optional comment for that attempt.
 
 Gold configuration declares `source_layers`, grains, measures, filters, denominator definitions, and sweet-spot criteria. Silver is required. Bronze is used only when explicitly present in `source_layers`; receipt filters likewise require Bronze. Supported default grains are run, coffee, profile, synthetic user, time period, region, household, household size, and machine. Receipt measures remain null when Bronze is not selected.
 
@@ -22,7 +22,7 @@ Thresholds are parameters of the `shot_analysis` rule in `silver_rules.json` and
 
 | Issue | Observable rule | Typical category | Action |
 |---|---|---|---|
-| Suspected channelling | Flow-surge ratio exceeds `channel_flow_surge_ratio` and maximum flow is elevated | Multiple possible causes | Inspect puck preparation and Beans Model T flow path; compare a matched normal shot |
+| Suspected channelling | Flow-surge ratio exceeds `channel_flow_surge_ratio` and maximum flow is elevated | Multiple possible causes | Inspect puck preparation and Beanz BaristaMasta Bro flow path; compare a matched normal shot |
 | Pressure instability | Pressure standard deviation exceeds `pressure_std_threshold_bar` | Suspected machine fault | Check pump and pressure-sensor stability |
 | Suspected scale disconnection | Missing-weight fraction exceeds `missing_weight_threshold` | Suspected machine fault | Check scale connectivity; preserve missing values |
 | Abnormal shot duration | Duration is outside configured short/long limits or ends at safety/water depletion | Multiple possible causes | Review dose, grind, water, and profile ending conditions |
@@ -45,11 +45,13 @@ Gold applies its own versioned `sweet_spot` configuration to those members:
 
 ## Build manifests and reproducibility
 
-Every Silver/Gold build writes `runs/<run_id>/manifests/<layer>/<build_id>.json` containing:
+Every explicit Silver/Gold activation writes an immutable `runs/<run_id>/manifests/<layer>_builds/<processing_run_id>.json` attempt record containing its globally unique UUID, nullable `user_comment`, start/end UTC, status, selected source scope, source identities/hashes, exact rule/configuration content and identity/version/hash, counts, and errors. Failed and aborted activations receive records too. Current successful build pointers are stored separately from latest-attempt pointers, and earlier records are never rewritten by edits or reruns.
+
+Successful output also writes `runs/<run_id>/manifests/<layer>/<build_id>.json` containing:
 
 - Build ID, run scope, layer, status, build timestamp, and schema version.
 - Exact configuration content and its SHA-256 hash.
 - Input dataset/layer versions, file paths, sizes, and SHA-256 hashes, plus a combined input hash.
 - Output schema versions, output file lineage, and counts.
 
-The build ID is deterministic from run/layer, exact configuration, and input lineage. Identical inputs and configuration reproduce the same build ID and records, excluding build timestamps. Changed rules, filters, source layers, or inputs create a new build ID while prior manifests remain immutable. Silver inputs are Bronze receipts only. Gold inputs are Silver datasets plus Bronze receipts only when explicitly selected. Export operations do not create builds or mutate any source layer.
+The build ID is deterministic from run/layer, exact configuration, and input lineage. Identical inputs and configuration reproduce the same build ID and records, excluding build timestamps, but each explicit activation still has a new processing-run UUID. Changed rules, filters, source layers, or inputs create a new build ID while prior manifests remain immutable. Silver inputs are Bronze receipts only. Gold inputs are the current successful Silver datasets plus Bronze receipts only when explicitly selected. Failed/aborted processing restores prior derived output and does not point current metadata at the failed attempt. Export, Lab, and Data Flow operations do not create builds or mutate any source layer.

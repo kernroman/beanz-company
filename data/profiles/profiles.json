@@ -6,12 +6,12 @@
       "profile_id": "default_fixed_9_bar",
       "version": 1,
       "name": "Fixed 9 Bar",
-      "description": "Starter fixed-pressure extraction for the Beans Model T",
+      "description": "Starter fixed-pressure extraction for the Beanz BaristaMasta Bro",
       "origin": "starter",
       "derived_from": null,
       "created_at_utc": "2026-01-01T00:00:00Z",
       "updated_at_utc": "2026-01-01T00:00:00Z",
-      "machine_model_id": "beans_model_t",
+      "machine_model_id": "beanz_baristamasta_bro",
       "phases": [
         {
           "phase_id": "extraction",
@@ -40,7 +40,7 @@
       "derived_from": null,
       "created_at_utc": "2026-01-01T00:00:00Z",
       "updated_at_utc": "2026-01-01T00:00:00Z",
-      "machine_model_id": "beans_model_t",
+      "machine_model_id": "beanz_baristamasta_bro",
       "phases": [
         {
           "phase_id": "preinfusion",

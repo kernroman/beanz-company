@@ -70,7 +70,7 @@ def generate_html_report(analytics: Analytics, filters: DashboardFilters | None 
     kpi_rows = [
         {"metric": "Shots", "value": kpis["shot_count"], "definition": "Curated unique shots in the active filter scope"},
         {"metric": "Active users", "value": kpis["active_users"], "definition": "Distinct synthetic users with a curated shot"},
-        {"metric": "Active Beans Model T instances", "value": kpis["active_machines"], "definition": "Distinct machine instances with a curated shot"},
+        {"metric": "Active Beanz BaristaMasta Bro instances", "value": kpis["active_machines"], "definition": "Distinct machine instances with a curated shot"},
         {"metric": "Shots per active user", "value": f"{kpis['shots_per_active_user']:.3f}", "definition": "Shot count divided by active users"},
         {"metric": "Beverage mass (g)", "value": f"{kpis['beverage_mass_g']:.3f}", "definition": "Sum of nonmissing final scale measurements"},
         {"metric": "Mean duration (s)", "value": f"{kpis['mean_duration_s']:.3f}" if kpis["mean_duration_s"] is not None else "", "definition": "Mean curated shot duration"},

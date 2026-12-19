@@ -20,9 +20,10 @@ Telemetry is partitioned by `shot_date`. Shot identity is unique on `(run_id, sh
 | Dataset | Grain | Essential fields |
 |---|---|---|
 | `receipts` | One row per delivery attempt | `receipt_id`, run/shot keys, `batch_id`, `arrival_sequence`, deterministic receipt timestamp, retry number, unchanged JSON payload |
+| `generated_shots` | One row per generated shot | Run/shot/machine/user/household/profile/coffee keys, fixed model, `received`/`missing` transmission status, payload SHA-256 |
 | `quarantine` | One row per invalid receipt | Receipt/run/shot keys, field-specific reason, original payload, processing timestamp |
 
-Raw receipts are append-only within a run. Duplicate and retry deliveries remain visible. Quarantine is derived during curation and can be rebuilt without altering raw receipts.
+Raw receipts and the generated-shot registry are append-only within a run. Duplicate and retry deliveries remain visible. The registry is a persisted generation fact used by Data Flow; it is not a curation source and cannot fill missing receipts. Quarantine is derived only during explicit Silver processing and can be rebuilt without altering raw receipts. Before the first successful Silver build, curated/quarantine/completeness counts are null rather than zero.
 
 ## Separate diagnostics
 
@@ -43,7 +44,7 @@ Diagnostics are not joined into default business analytics. They are returned on
 | `dial_in_summary` (Gold) | One Silver sequence evaluated under Gold rules | Sequence membership, sweet-spot result, attempts, censoring, source layers JSON, configuration ID/version |
 | `daily_aggregates`, `profile_popularity` (Gold legacy) | Optional compatibility datasets | Reserved for older consumers; new builds use `gold_aggregates` |
 
-Gold rows are derived from Silver and only explicitly selected optional Bronze inputs. Every build records exact configuration and input/output lineage in its manifest. Rebuilding uses the same versioned configuration and deterministic identities.
+Gold rows are derived during explicit **Process Silver → Gold** activation from the current successful Silver build and only explicitly selected optional Bronze inputs. Every activation records exact configuration and input/output lineage in an immutable `gold_builds/<processing_run_id>.json` attempt manifest; deterministic output manifests remain under `manifests/gold/`. Repeating the same versioned configuration and inputs preserves dataset content and deterministic identities but creates a new attempt UUID. Failed/aborted attempts are not current successful output.
 
 ## CSV contracts
 
@@ -59,4 +60,6 @@ timestamp_utc, pressure_target_bar, flow_target_ml_s
 
 Silver emits curated samples with an empty receipt field. Bronze emits every matching receipt's samples, including duplicates, with the actual receipt ID. Gold does not persist sensor samples, so Gold time-series export is rejected explicitly rather than fabricated. Selected dataset-table exports include `layer` plus the source schema fields and support compatible shot/receipt/date/grain filters.
 
-All modes use UTF-8, RFC 4180 quoting, comma delimiters, period decimals, no thousands separators, and six fractional digits for numeric values. Missing measurements are empty and never imputed. Multi-layer downloads union headers and leave unavailable layer-specific fields empty while retaining explicit layer provenance.
+All modes use UTF-8, RFC 4180 quoting, comma delimiters, period decimals, no thousands separators, and six fractional digits for numeric values. Missing measurements are empty and never imputed. Multi-layer downloads union headers and leave unavailable layer-specific fields empty while retaining explicit layer provenance. Unbuilt layers raise an explicit unavailable/unbuilt error instead of masquerading as empty successful output.
+
+Lab aggregate CSV contains one shot-grain row with `layer=lab`, Lab run/shot IDs, effective seed, available sensor/shot statistics, active Silver/Gold versions, scalar outputs, and explicit unavailable-output metadata. Lab time-series CSV contains one row per sample with the same Lab keys and declared shot-level Silver/Gold context. Both are generated entirely in memory and do not persist the shot. Multi-shot/group-context values are unavailable, not fabricated zeroes.

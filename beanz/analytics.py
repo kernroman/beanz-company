@@ -162,7 +162,7 @@ class Analytics:
         try:
             return _rows(connection.execute(cte + """
                 SELECT household_id, city, region, latitude, longitude, COUNT(*) AS shot_count,
-                       COUNT(DISTINCT user_id) AS active_users, COUNT(DISTINCT machine_id) AS beans_model_t_instances
+                       COUNT(DISTINCT user_id) AS active_users, COUNT(DISTINCT machine_id) AS beanz_baristamasta_bro_instances
                 FROM filtered_shots
                 GROUP BY household_id, city, region, latitude, longitude
                 ORDER BY city, household_id
@@ -241,9 +241,3 @@ class Analytics:
             if shot_ids.intersection(identifiers):
                 selected.append(sequence)
         return selected
-
-
-def build_gold(storage: RunStorage, run_id: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
-    from beanz.gold import build_gold as build
-
-    return build(storage, run_id)["counts"]

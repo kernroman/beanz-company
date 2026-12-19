@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Iterable
 
-from beanz import MACHINE_MODEL_ID, SCHEMA_VERSION
+from beanz import MACHINE_MODEL_ID, MACHINE_MODEL_NAME, SCHEMA_VERSION
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "default.json"
@@ -47,11 +47,13 @@ def validate_config(config: dict[str, Any]) -> list[str]:
     machine = config.get("machine", {})
     if machine.get("model_id") != MACHINE_MODEL_ID:
         errors.append(f"machine.model_id: only {MACHINE_MODEL_ID} is supported")
+    if machine.get("display_name") != MACHINE_MODEL_NAME:
+        errors.append(f"machine.display_name: only {MACHINE_MODEL_NAME} is supported")
     physics = config.get("physics", {})
     limits = config.get("limits", {})
     hard_maximum = machine.get("hard_max_pressure_bar")
     if not isinstance(hard_maximum, (int, float)) or hard_maximum != 10.0:
-        errors.append("machine.hard_max_pressure_bar: Beans Model T has a fixed hard maximum of 10 bar")
+        errors.append("machine.hard_max_pressure_bar: Beanz BaristaMasta Bro has a fixed hard maximum of 10 bar")
         hard_maximum = 10.0
     if machine.get("max_pressure_bar", hard_maximum) > hard_maximum:
         errors.append("machine.max_pressure_bar: cannot exceed the 10-bar hard physical maximum")

@@ -14,11 +14,12 @@ from beanz.analytics import Analytics, DashboardFilters
 from beanz.config import load_config
 from beanz.exports import TIME_SERIES_COLUMNS, combine_csv, export_aggregate_csv, export_bronze_aggregate_csv, export_bronze_time_series_csv, export_table_csv, export_time_series_csv
 from beanz.generation import GenerationService
-from beanz.gold import build_gold, gold_rows
+from beanz.gold import gold_rows
 from beanz.manifests import document_hash, latest_manifest
+from beanz.processing import process_layer
 from beanz.reports import generate_html_report
 from beanz.rules import RuleStore
-from beanz.silver import build_silver, preview_silver
+from beanz.silver import preview_silver
 from beanz.storage import RunStorage
 from conftest import ROOT
 
@@ -49,7 +50,16 @@ def small_run(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict, dic
         "malformed_probability": 0.0,
     })
     run = GenerationService(str(root), config).generate("Integration run", config)
-    return root, config, run
+    storage = RunStorage(root)
+    assert run["counts"]["curated_shots"] is None
+    assert run["counts"]["quarantined_records"] is None
+    assert not storage.dataset_files(run["run_id"], "shots")
+    assert not storage.dataset_files(run["run_id"], "gold_aggregates")
+    assert not (storage.run_dir(run["run_id"]) / "manifests" / "silver_builds").exists()
+    assert not (storage.run_dir(run["run_id"]) / "manifests" / "gold_builds").exists()
+    process_layer(storage, run["run_id"], "silver", "Integration fixture Silver")
+    process_layer(storage, run["run_id"], "gold", "Integration fixture Gold")
+    return root, config, storage.load_run(run["run_id"])
 
 
 def test_generation_counts_identities_and_catalog_references(small_run: tuple[Path, dict, dict]) -> None:
@@ -68,7 +78,7 @@ def test_generation_counts_identities_and_catalog_references(small_run: tuple[Pa
     households = storage.read_dataset(run["run_id"], "households")
     users = storage.read_dataset(run["run_id"], "users")
     assert len(machines) == len(households) == 2
-    assert all(row["machine_model_id"] == MACHINE_MODEL_ID and row["machine_model_name"] == "Beans Model T" for row in machines)
+    assert all(row["machine_model_id"] == MACHINE_MODEL_ID and row["machine_model_name"] == "Beanz BaristaMasta Bro" for row in machines)
     assert all(sum(machine["household_id"] == row["household_id"] for machine in machines) == 1 for row in households)
     assert all(any(user["household_id"] == row["household_id"] for user in users) for row in households)
     snapshots = run["catalog_snapshots"]
@@ -97,21 +107,29 @@ def test_telemetry_is_sorted_and_missing_shots_stay_missing(small_run: tuple[Pat
     assert identifiers.issubset(received_ids)
 
 
-def test_rebuild_is_idempotent(small_run: tuple[Path, dict, dict]) -> None:
-    root, config, run = small_run
+def test_explicit_processing_is_idempotent_with_new_attempt_ids(small_run: tuple[Path, dict, dict]) -> None:
+    root, _, run = small_run
     storage = RunStorage(root)
     run_id = run["run_id"]
     before = {name: storage.read_dataset(run_id, name) for name in ("shots", "telemetry", "findings", "gold_aggregates", "dial_in_sequences", "dial_in_summary")}
-    rebuilt = GenerationService(str(root), config).rebuild(run_id)
+    previous_silver = run["processing"]["silver"]["latest_processing_run_id"]
+    previous_gold = run["processing"]["gold"]["latest_processing_run_id"]
+    silver = process_layer(storage, run_id, "silver", "Repeated explicit Silver")
+    gold = process_layer(storage, run_id, "gold", "Repeated explicit Gold")
     after = {name: storage.read_dataset(run_id, name) for name in before}
     assert before == after
-    assert rebuilt["counts"]["curated_shots"] == storage.count(run_id, "shots")
+    assert silver["processing_run_id"] != previous_silver
+    assert gold["processing_run_id"] != previous_gold
+    assert silver["user_comment"] == "Repeated explicit Silver"
+    assert gold["user_comment"] == "Repeated explicit Gold"
+    assert silver["counts"]["curated_shots"] == storage.count(run_id, "shots")
 
 
 def test_same_seed_reproduces_payloads_shots_and_sensor_noise(small_run: tuple[Path, dict, dict]) -> None:
     root, config, first = small_run
     storage = RunStorage(root)
     second = GenerationService(str(root), config).generate("Repeated integration run", config)
+    process_layer(storage, second["run_id"], "silver", "Reproducibility fixture")
     assert first["run_id"] != second["run_id"]
     def receipts(run_id: str) -> list[tuple]:
         return sorted(
@@ -194,9 +212,14 @@ def test_malformed_deliveries_are_quarantined(tmp_path: Path) -> None:
     config["simulation"]["transmission"].update({"duplicate_probability": 0.0, "retry_probability": 0.0, "out_of_order_probability": 0.0, "missing_probability": 0.0, "malformed_probability": 1.0})
     run = GenerationService(str(tmp_path), config).generate("Malformed run", config)
     storage = RunStorage(tmp_path)
-    assert run["status"] == "partial"
-    assert run["counts"]["quarantined_records"] > 0
-    assert storage.count(run["run_id"], "quarantine") == run["counts"]["quarantined_records"]
+    assert run["status"] == "completed"
+    assert run["counts"]["quarantined_records"] is None
+    assert storage.count(run["run_id"], "quarantine") == 0
+    attempt = process_layer(storage, run["run_id"], "silver", "Quarantine malformed deliveries")
+    processed = storage.load_run(run["run_id"])
+    assert attempt["status"] == "partial"
+    assert processed["counts"]["quarantined_records"] > 0
+    assert storage.count(run["run_id"], "quarantine") == processed["counts"]["quarantined_records"]
     assert storage.count(run["run_id"], "shots") == 0
 
 
@@ -249,17 +272,20 @@ def test_silver_rule_preview_versions_and_source_lineage(small_run: tuple[Path, 
     assert saved["version"] == current["version"] + 1
     assert store.load("silver", current["version"])["version"] == current["version"]
     previous_manifest = latest_manifest(storage, run_id, "silver")
-    result = build_silver(storage, run_id, saved)
-    manifest = result["manifest"]
+    result = process_layer(storage, run_id, "silver", "Edited Silver rules", saved)
+    manifest = latest_manifest(storage, run_id, "silver")
+    assert result["rule_set_version"] == saved["version"]
+    assert result["rule_set_hash"] == document_hash(saved)
     assert manifest["configuration"]["version"] == saved["version"]
     assert manifest["configuration_sha256"] == document_hash(saved)
     assert manifest["input_lineage"][0]["layer"] == "bronze"
     assert manifest["input_lineage"][0]["dataset"] == "receipts"
     assert manifest["build_id"] != previous_manifest["build_id"]
-    repeated = build_silver(storage, run_id, saved)
-    assert repeated["manifest"]["build_id"] == manifest["build_id"]
-    assert repeated["metrics"]["generated_shots"] - repeated["metrics"]["curated_shots"] == repeated["metrics"]["missing_transmissions"]
-    assert repeated["metrics"]["curated_users"] > 0
+    repeated = process_layer(storage, run_id, "silver", "Repeated edited Silver rules", saved)
+    assert repeated["output_build_id"] == manifest["build_id"]
+    assert repeated["processing_run_id"] != result["processing_run_id"]
+    assert repeated["counts"]["generated_shots"] - repeated["counts"]["curated_shots"] == repeated["counts"]["missing_transmissions"]
+    assert repeated["counts"]["curated_users"] > 0
     findings = storage.read_dataset(run_id, "findings")
     assert all(row["source_layer"] == "silver" and row["rule_set_version"] == saved["version"] for row in findings)
     invalid = copy.deepcopy(saved)
@@ -276,23 +302,25 @@ def test_gold_optional_bronze_and_reproducible_manifest(small_run: tuple[Path, d
     candidate = copy.deepcopy(current)
     candidate["source_layers"] = ["silver", "bronze"]
     saved = store.save("gold", candidate)
-    result = build_gold(storage, run_id, saved)
+    result = process_layer(storage, run_id, "gold", "Optional Bronze", saved)
     rows = gold_rows(storage, run_id)
     assert {"coffee", "profile", "user", "time_period"}.issubset({row["grain"] for row in rows})
     run_row = next(row for row in rows if row["grain"] == "run")
     assert run_row["receipt_count"] == storage.count(run_id, "receipts")
     assert run_row["duplicate_receipt_count"] >= 0
     assert json.loads(run_row["source_layers_json"]) == ["silver", "bronze"]
-    manifest = result["manifest"]
+    manifest = latest_manifest(storage, run_id, "gold")
     assert {row["layer"] for row in manifest["input_lineage"]} == {"silver", "bronze"}
     assert manifest["configuration_sha256"] == document_hash(saved)
-    repeated = build_gold(storage, run_id, saved)
-    assert repeated["manifest"]["build_id"] == manifest["build_id"]
+    assert result["configuration_hash"] == document_hash(saved)
+    repeated = process_layer(storage, run_id, "gold", "Repeated optional Bronze", saved)
+    assert repeated["output_build_id"] == manifest["build_id"]
+    assert repeated["processing_run_id"] != result["processing_run_id"]
     changed = copy.deepcopy(saved)
     changed["filters"] = {"city": "Vienna"}
     changed_saved = store.save("gold", changed)
-    changed_result = build_gold(storage, run_id, changed_saved)
-    assert changed_result["manifest"]["build_id"] != manifest["build_id"]
+    changed_result = process_layer(storage, run_id, "gold", "Changed Gold filters", changed_saved)
+    assert changed_result["output_build_id"] != manifest["build_id"]
     assert (storage.run_dir(run_id) / "manifests" / "gold" / f"{manifest['build_id']}.json").exists()
 
 

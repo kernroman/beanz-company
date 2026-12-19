@@ -24,7 +24,6 @@ class RunStorage:
     def __init__(self, data_root: str | Path):
         self.data_root = Path(data_root)
         self.runs_root = self.data_root / "runs"
-        self.runs_root.mkdir(parents=True, exist_ok=True)
         self._counters: dict[tuple[str, str, str], int] = {}
 
     def run_dir(self, run_id: str) -> Path:
