@@ -1,0 +1,33 @@
+{
+  "simulation": {
+    "households": 100,
+    "min_people": 1,
+    "max_people": 5,
+    "start_date": "2026-01-01",
+    "duration_days": 30,
+    "seed": 20260119,
+    "telemetry_sampling_rate_hz": 10.0,
+    "vienna_weight": 0.45,
+    "fault_probabilities": {
+      "empty_tank": 0.002,
+      "water_depletion": 0.004,
+      "poor_tamping": 0.025,
+      "incorrect_grind": 0.025,
+      "incorrect_dose": 0.02,
+      "channelling": 0.025,
+      "leakage": 0.01,
+      "pump_degradation": 0.008,
+      "temperature_sensor_drift": 0.008,
+      "pressure_sensor_drift": 0.008,
+      "scale_disconnection": 0.006,
+      "transmission_failure": 0.0
+    },
+    "transmission": {
+      "duplicate_probability": 0.05,
+      "retry_probability": 0.05,
+      "out_of_order_probability": 0.2,
+      "missing_probability": 0.03,
+      "malformed_probability": 0.0
+    }
+  }
+}
